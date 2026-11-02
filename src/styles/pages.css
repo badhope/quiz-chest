@@ -2267,7 +2267,9 @@
 
 .settings-data {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  /* 列数跟随指标数量，避免指标增减时出现空白格或换行错位。 */
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   gap: 1px;
   background: var(--line);
   border-bottom: 1px solid var(--line);
@@ -2709,6 +2711,8 @@
   }
 
   .settings-data {
+    grid-auto-flow: row;
+    grid-auto-columns: auto;
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
@@ -2791,6 +2795,8 @@
   }
 
   .settings-data {
+    grid-auto-flow: row;
+    grid-auto-columns: auto;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
@@ -3447,4 +3453,11 @@
   .compose-history-main {
     flex-basis: 100%;
   }
+}
+
+/* 设置页内联反馈：用于备份导出/恢复的结果提示，不打断布局。 */
+.settings-inline-note {
+  margin-top: 6px;
+  font-size: 12.5px;
+  color: var(--accent);
 }

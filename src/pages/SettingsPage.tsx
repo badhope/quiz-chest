@@ -1,3 +1,4 @@
+import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAppStore } from '../store/useAppStore'
 import { collections } from '../data/taxonomy'
@@ -5,6 +6,12 @@ import { getQuestion, totalQuestions } from '../data'
 import { collectionTitleOf } from '../lib/search'
 import { dateStamp, downloadCsv, historyToCsv, wrongBookToCsv } from '../lib/csvExport'
 import { APP_VERSION, versionLabel } from '../lib/version'
+import {
+  backupFileName,
+  buildBackup,
+  downloadBackup,
+  parseBackup,
+} from '../lib/backup'
 import { ArrowRight, Download, Menu, Settings, Sun, Moon, RotateCcw, Upload } from '../components/ui/icons'
 
 export function SettingsPage() {
@@ -18,6 +25,54 @@ export function SettingsPage() {
   const favorites = useAppStore((state) => state.favorites)
   const wrongBook = useAppStore((state) => state.wrongBook)
   const history = useAppStore((state) => state.history)
+  const daily = useAppStore((state) => state.daily)
+  const banks = useAppStore((state) => state.banks)
+  const papers = useAppStore((state) => state.papers)
+  const restoreBackup = useAppStore((state) => state.restoreBackup)
+
+  const backupInputRef = useRef<HTMLInputElement>(null)
+  const [backupMessage, setBackupMessage] = useState('')
+
+  const onExportBackup = () => {
+    const payload = buildBackup({
+      appVersion: APP_VERSION,
+      settings,
+      favorites,
+      wrongBook,
+      history,
+      daily,
+      banks,
+      papers,
+    })
+    downloadBackup(payload)
+    setBackupMessage(`已导出 ${backupFileName()}，请妥善保存。`)
+  }
+
+  const onRestoreBackup = (file: File | undefined) => {
+    if (!file) return
+    const reader = new FileReader()
+    reader.onload = () => {
+      const raw = String(reader.result ?? '')
+      const result = parseBackup(raw)
+      if (!result.payload) {
+        setBackupMessage(`恢复失败：${result.error}`)
+        return
+      }
+      const { data } = result.payload
+      const summary = `${data.banks.length} 个题库、${data.history.length} 条记录、${Object.keys(data.wrongBook).length} 道错题`
+      if (
+        !window.confirm(
+          `将用备份覆盖本机数据（${summary}）。当前数据会被替换且无法撤销，确定继续？`,
+        )
+      ) {
+        return
+      }
+      restoreBackup(data)
+      setBackupMessage(`恢复成功：${summary}。`)
+    }
+    reader.onerror = () => setBackupMessage('读取备份文件失败，请重试。')
+    reader.readAsText(file, 'utf-8')
+  }
 
   return (
     <div className="settings-page">
@@ -194,6 +249,41 @@ export function SettingsPage() {
             >
               <Download /> 错题
             </button>
+          </div>
+        </div>
+        <div className="settings-row">
+          <div>
+            <strong>完整备份与恢复</strong>
+            <p>
+              导出一个 JSON 备份，包含全部题库、错题、收藏、记录、组卷历史与设置。
+              换设备或清理浏览器数据前先导出，可在任意设备恢复。
+            </p>
+            {backupMessage ? (
+              <p className="settings-inline-note" role="status">
+                {backupMessage}
+              </p>
+            ) : null}
+          </div>
+          <div className="settings-row-actions">
+            <button className="button button-ghost button-sm" onClick={onExportBackup}>
+              <Download /> 导出备份
+            </button>
+            <button
+              className="button button-ghost button-sm"
+              onClick={() => backupInputRef.current?.click()}
+            >
+              <Upload /> 恢复备份
+            </button>
+            <input
+              ref={backupInputRef}
+              type="file"
+              accept=".json,application/json"
+              className="visually-hidden"
+              onChange={(event) => {
+                onRestoreBackup(event.target.files?.[0])
+                event.target.value = ''
+              }}
+            />
           </div>
         </div>
         <div className="settings-row">

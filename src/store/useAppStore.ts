@@ -95,6 +95,19 @@ interface AppState {
   addPaper: (paper: PaperRecord) => void
   removePaper: (paperId: string) => void
   resetProgress: () => void
+  /**
+   * 用备份包整体替换本机数据。
+   * 这是一次性全量覆盖，调用方必须先向用户确认。
+   */
+  restoreBackup: (data: {
+    settings: AppSettings
+    favorites: string[]
+    wrongBook: Record<string, WrongEntry>
+    history: HistoryEntry[]
+    daily: Record<string, DailyStat>
+    banks: ImportedBank[]
+    papers: PaperRecord[]
+  }) => void
 }
 
 const initialSettings: AppSettings = {
@@ -216,6 +229,22 @@ export const useAppStore = create<AppState>()(
           daily: {},
           lastCollectionId: null,
         }),
+
+      restoreBackup: (data) =>
+        set((state) => ({
+          // 设置合并而非覆盖，保留用户当前的主题等偏好之外，
+          // 备份中的设置优先（用户显式恢复的意图）。
+          settings: { ...state.settings, ...data.settings },
+          favorites: data.favorites,
+          wrongBook: data.wrongBook,
+          history: data.history,
+          daily: data.daily,
+          banks: data.banks,
+          // banksVersion 递增以触发题库视图缓存失效。
+          banksVersion: state.banksVersion + 1,
+          papers: data.papers,
+          lastCollectionId: null,
+        })),
     }),
     {
       name: 'tiyu-store-v1',

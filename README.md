@@ -35,7 +35,7 @@ fully functional practice bank in under a second, and everything stays on your m
 </tr>
 <tr>
 <td width="50%"><img src="docs/screenshots/stats.webp" alt="Learning statistics"><br><sub><b>Statistics</b> — volume, accuracy trend, domain split</sub></td>
-<td width="50%"><img src="docs/screenshots/wrong.webp" alt="Wrong answer book"><br><sub><b>Wrong book</b> — every mistake, tracked by count</sub></td>
+<td width="50%"><img src="docs/screenshots/settings.webp" alt="Settings and backup"><br><sub><b>Settings</b> — backup, restore and preferences</sub></td>
 </tr>
 </table>
 
@@ -81,6 +81,10 @@ Full field reference: [docs/IMPORT_FORMAT.md](docs/IMPORT_FORMAT.md).
 Everything lives in `localStorage` under the key `tiyu-store-v1`, including imported
 banks, wrong-book entries, favourites, history and settings. There is no network code
 in the application — no `fetch`, no analytics, no sync.
+
+**Back up before you clean.** Settings → *Full backup and restore* exports a single
+JSON file containing every bank, mistake, favourite, session, paper and preference.
+Restore it on any device to pick up exactly where you left off.
 
 Storage failures are handled explicitly: if the browser denies access or the quota is
 exhausted, QuizChest keeps working from memory for the session and tells you to export

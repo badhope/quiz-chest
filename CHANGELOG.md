@@ -8,25 +8,49 @@
 
 ## [Unreleased]
 
+（无）
+
+## [1.2.0] - 2026-11-03
+
 ### Added
 
-- 版本号单一来源与跨清单同步工具 `scripts/sync-version.mjs`
-- 本地存储容错层：配额耗尽或隐私模式下降级为内存存储，并在界面上提示
-- 全局局部错误边界，单个页面异常不再导致整站白屏
-- 组件级测试（练习流程 8 项）与存储、版本、导入容错测试
-- 双语 README、截图与仓库治理文档
-
-### Changed
-
-- `PracticeRunner` 由 589 行单体组件拆分为会话 hook + 三个展示组件
-- CSV 导入放宽为「只需 5 个必需列」，并支持 `title` 列命名题库
-- 答案列支持 `B;D`、`B,D`、`B、D`、`B/D` 与 1 起始的数字下标
+- 完整备份与恢复：设置页可导出包含全部题库、错题、收藏、练习记录、组卷历史与设置
+  的 JSON 备份包；导入时逐项结构校验，损坏数据整体拒绝而不是部分导入
+- 备份往返、格式校验、版本拒绝等 7 项测试
 
 ### Fixed
 
-- 自定义组卷进入答题后仍渲染侧边栏，破坏全屏练习布局
-- 移动端答题卡抽屉入口缺失，无法跳题
-- 粘贴 CSV 内容被强制按 JSON 解析而失败
+- 设置页数据概览 6 项指标塞进 5 列网格，末行出现空白占位格
+  （改为自适应列数，移动端回落 3 列 / 2 列）
+
+## [1.1.0] - 2026-11-02
+
+### Added
+
+- 版本号单一来源与跨清单同步工具 `scripts/sync-version.mjs`，纳入质量门禁第一步
+- 本地存储容错层：配额耗尽或隐私模式下降级为内存存储，并在界面上提示
+  （探测区分「空间不足」与「完全不可用」，两种情况给出不同提示）
+- 路由级错误边界，单个页面异常不再导致整站白屏
+- 练习流程组件测试 8 项，以及存储、版本、导入容错等测试，全套 109 项
+- 双语 README（英文为主）、界面截图、CI 工作流与仓库治理文档
+  （CONTRIBUTING / SECURITY / Issue 与 PR 模板）
+
+### Changed
+
+- `PracticeRunner` 由 589 行单体拆分为 `usePracticeSession` 会话 hook
+  与 `QuestionCard` / `AnswerCard` / `SubmitDialog` 三个展示组件
+- CSV 导入放宽为 5 个必需列（`stem`、`optionA`、`optionB`、`answer`、`explanation`），
+  其余列缺省走默认值；新增可选 `title` 列命名题库
+- 答案列支持 `B`、`BC`、`B;D`、`B,D`、`B、D`、`B/D` 与 1 起始数字下标；
+  未加引号的 `B,D` 自动修复
+- 直接粘贴内容按首字符嗅探 JSON / CSV，不再强制按 JSON 解析
+
+### Fixed
+
+- 自定义组卷（`/compose-run`）进入答题后仍渲染侧边栏，破坏全屏练习布局
+- 移动端答题卡抽屉开关缺失，无法查看答题卡与跳题
+- 移动端底部导航 6 个条目挤进 5 列网格，「统计」溢出到第二行
+- 粘贴 CSV 内容校验失败且无任何反馈
 - Tauri 安装包名称仍为旧品牌「题屿」
 
 ## [1.0.0] - 2026-11-01
@@ -40,5 +64,7 @@
 - 跨端构建：Web/PWA、Tauri 桌面端、Capacitor Android
 - 白标配置、浅深主题、大字号、键盘作答
 
-[Unreleased]: https://github.com/badhope/quiz-chest/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/badhope/quiz-chest/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/badhope/quiz-chest/compare/v1.1.0...v1.2.0
+[1.1.0]: https://github.com/badhope/quiz-chest/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/badhope/quiz-chest/releases/tag/v1.0.0

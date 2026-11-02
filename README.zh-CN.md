@@ -33,7 +33,7 @@
 </tr>
 <tr>
 <td width="50%"><img src="docs/screenshots/stats.webp" alt="学习统计"><br><sub><b>学习统计</b> — 作答量、正确率走势、领域分布</sub></td>
-<td width="50%"><img src="docs/screenshots/wrong.webp" alt="错题本"><br><sub><b>错题本</b> — 每道错题都按错误次数记录</sub></td>
+<td width="50%"><img src="docs/screenshots/settings.webp" alt="设置与备份"><br><sub><b>设置与备份</b> — 完整备份、恢复与偏好设置</sub></td>
 </tr>
 </table>
 
@@ -78,6 +78,9 @@ title,stem,optionA,optionB,optionC,optionD,answer,explanation,type
 
 全部保存在 `localStorage` 的 `tiyu-store-v1` 键下：导入的题库、错题、收藏、
 练习记录与设置。应用内没有任何网络请求代码——没有 `fetch`、没有埋点、没有同步。
+
+**清理浏览器数据前请先备份。** 设置页的「完整备份与恢复」会导出一个 JSON 文件，
+包含全部题库、错题、收藏、练习记录、组卷历史与设置；在任意设备导入即可完整还原。
 
 存储异常被显式处理：浏览器禁用存储或配额耗尽时，题匣会用内存维持本次会话可用，
 并提示你导出数据，而不是静默丢数据。
