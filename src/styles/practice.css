@@ -745,3 +745,19 @@
     gap: 4px;
   }
 }
+
+/* 答题卡抽屉开关：仅在移动端出现，桌面端用侧栏内的折叠面板。 */
+.practice-outline-toggle {
+  display: none;
+}
+
+@media (max-width: 560px) {
+  .practice-outline-toggle {
+    display: inline-flex;
+  }
+
+  .practice-outline-toggle.active {
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
+}

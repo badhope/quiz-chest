@@ -7,7 +7,7 @@ import { useAppStore } from '../../store/useAppStore'
 import { AnswerCard } from './AnswerCard'
 import { QuestionCard } from './QuestionCard'
 import { SubmitDialog } from './SubmitDialog'
-import { ArrowLeft, CircleHelp, Clock, RotateCcw } from '../ui/icons'
+import { ArrowLeft, CircleHelp, Clock, Grid3x3, RotateCcw } from '../ui/icons'
 import { ProgressBar } from '../ui/primitives'
 
 const MODE_LABEL: Record<SessionMode, string> = {
@@ -40,6 +40,7 @@ export function PracticeRunner(props: PracticeRunnerProps) {
   const { title, subtitle, mode, backTo, emptyHint, timeLimitSec } = props
   const navigate = useNavigate()
   const [dialogOpen, setDialogOpen] = useState(false)
+  const [outlineOpen, setOutlineOpen] = useState(false)
 
   const session = usePracticeSession({
     questions: props.questions,
@@ -104,7 +105,7 @@ export function PracticeRunner(props: PracticeRunnerProps) {
   const hasTimer = mode === 'exam' && typeof timeLimitSec === 'number' && timeLimitSec > 0
 
   return (
-    <div className={`practice-shell font-${fontScale}`}>
+    <div className={`practice-shell font-${fontScale}${outlineOpen ? ' outline-open' : ''}`}>
       <header className="practice-topbar">
         <button
           className="icon-button"
@@ -128,6 +129,14 @@ export function PracticeRunner(props: PracticeRunnerProps) {
         >
           <Clock /> {hasTimer ? session.remainingLabel : session.elapsed}
         </div>
+        <button
+          className={`icon-button practice-outline-toggle${outlineOpen ? ' active' : ''}`}
+          onClick={() => setOutlineOpen((value) => !value)}
+          aria-label="答题卡"
+          aria-expanded={outlineOpen}
+        >
+          <Grid3x3 />
+        </button>
         <button
           className="button button-primary button-sm practice-submit"
           onClick={() => setDialogOpen(true)}
@@ -188,7 +197,13 @@ export function PracticeRunner(props: PracticeRunnerProps) {
             answers={session.answers}
             checked={session.checked}
             currentIndex={session.index}
-            onJump={session.goTo}
+            open={outlineOpen}
+            onToggle={() => setOutlineOpen((value) => !value)}
+            onJump={(target) => {
+              session.goTo(target)
+              // 移动端抽屉在跳题后应自动收起，避免遮挡题干。
+              if (window.matchMedia('(max-width: 560px)').matches) setOutlineOpen(false)
+            }}
           />
 
           <div className="aside-tip">

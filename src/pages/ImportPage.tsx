@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { useAppStore, type ImportedBank } from '../store/useAppStore'
 import {
   detectFormat,
+  detectFormatFromContent,
   normalizeId,
   parseImportCsv,
   parseImportJson,
@@ -92,7 +93,9 @@ export function ImportPage() {
   }
 
   const onPaste = () => {
-    runParse(rawText, '粘贴内容.json')
+    // 粘贴内容没有文件名，按内容嗅探格式，避免 CSV 被当作 JSON 解析。
+    const format = detectFormatFromContent(rawText)
+    runParse(rawText, `粘贴内容.${format}`)
   }
 
   const commit = () => {

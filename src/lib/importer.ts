@@ -41,10 +41,14 @@ const ACCENTS = [
   '#315B7D', '#B45309', '#6E4B8A', '#1F7A5C', '#3E4C59', '#9A3B32', '#7A5C2E',
 ]
 
+/** CSV 可识别的列。`title` 用于给整份 CSV 命名，避免全部落成「未命名题库」。 */
 const HEADERS = [
-  'stem', 'optionA', 'optionB', 'optionC', 'optionD', 'optionE', 'optionF',
+  'title', 'stem', 'optionA', 'optionB', 'optionC', 'optionD', 'optionE', 'optionF',
   'answer', 'explanation', 'type', 'difficulty', 'tags',
 ] as const
+
+/** 只有这几列是必须的；其余列缺省时走默认值。 */
+const REQUIRED_HEADERS = ['stem', 'optionA', 'optionB', 'answer', 'explanation'] as const
 
 const OPTION_KEYS = ['optionA', 'optionB', 'optionC', 'optionD', 'optionE', 'optionF'] as const
 
@@ -67,20 +71,47 @@ function asString(value: unknown): string {
   return typeof value === 'string' ? value.trim() : value == null ? '' : String(value).trim()
 }
 
+/**
+ * 解析答案列。接受以下几种常见写法，避免用户因为分隔符被迫改表：
+ *   `B` / `BC` / `B,C` / `B;D` / `B、D` / `B D` / `B/D` / `1`（下标）
+ * 下标写法 1 表示第一个选项，与字母 A 等价。
+ */
 function parseAnswer(raw: unknown, optionCount: number, line: number, issues: ImportIssue[]): number[] {
   const text = asString(raw).toUpperCase().replace(/\s+/g, '')
   if (!text) {
     issues.push({ line, field: 'answer', message: '缺少答案' })
     return []
   }
+
+  // 分隔符统一后逐段解析：字母段可含多个字母（如 BC），数字段视为下标。
+  const tokens = text.split(/[,;、/|]+/).filter(Boolean)
   const indexes: number[] = []
-  for (const char of text) {
-    const index = char.charCodeAt(0) - 65
-    if (index < 0 || index >= optionCount) {
-      issues.push({ line, field: 'answer', message: `答案 ${char} 超出选项范围（A-${String.fromCharCode(64 + optionCount)}）` })
-      return []
+  for (const token of tokens) {
+    if (/^\d+$/.test(token)) {
+      const asIndex = Number(token) - 1
+      if (asIndex < 0 || asIndex >= optionCount) {
+        issues.push({
+          line,
+          field: 'answer',
+          message: `答案序号 ${token} 超出选项范围（1-${optionCount}）`,
+        })
+        return []
+      }
+      if (!indexes.includes(asIndex)) indexes.push(asIndex)
+      continue
     }
-    if (!indexes.includes(index)) indexes.push(index)
+    for (const char of token) {
+      const index = char.charCodeAt(0) - 65
+      if (index < 0 || index >= optionCount) {
+        issues.push({
+          line,
+          field: 'answer',
+          message: `答案 ${char} 超出选项范围（A-${String.fromCharCode(64 + optionCount)}）`,
+        })
+        return []
+      }
+      if (!indexes.includes(index)) indexes.push(index)
+    }
   }
   return indexes.sort((a, b) => a - b)
 }
@@ -258,6 +289,31 @@ function splitCsvLine(line: string): string[] {
   return cells
 }
 
+/**
+ * 修复未加引号的多选答案。
+ *
+ * `answer` 写成 `B,D` 但没加引号时，CSV 会把它拆成两列，导致后续列整体右移、
+ * 题型被读成题干。这里只在「答案列恰好是单个 A-F 字母，紧随其后的多余列
+ * 也都是单个 A-F 字母」时合并回去，避免误伤正常的宽表。
+ */
+function repairUnquotedAnswer(
+  cells: string[],
+  headers: string[],
+): string[] {
+  if (cells.length <= headers.length) return cells
+  const answerIndex = headers.findIndex((header) => header.toLowerCase() === 'answer')
+  if (answerIndex < 0) return cells
+  const extra = cells.length - headers.length
+  const answerCell = (cells[answerIndex] ?? '').trim()
+  if (!/^[A-Fa-f]$/.test(answerCell)) return cells
+  const overflow = cells.slice(answerIndex + 1, answerIndex + 1 + extra)
+  if (overflow.length !== extra) return cells
+  if (!overflow.every((cell) => /^[A-Fa-f]$/.test(cell.trim()))) return cells
+  const merged = [...cells]
+  merged.splice(answerIndex, 1 + extra, [answerCell, ...overflow.map((c) => c.trim())].join(','))
+  return merged
+}
+
 export function parseImportCsv(raw: string): ParseResult {
   const issues: ImportIssue[] = []
   const lines = raw.replace(/\r\n?/g, '\n').split('\n').filter((line, index, all) =>
@@ -268,26 +324,28 @@ export function parseImportCsv(raw: string): ParseResult {
   }
   const headers = splitCsvLine(lines[0]).map((cell) => cell.trim())
   const headerSet = new Set(headers.map((cell) => cell.toLowerCase()))
-  const required = HEADERS.filter((header) => header !== 'optionE' && header !== 'optionF')
-  const missing = required.filter((header) => !headerSet.has(header.toLowerCase()))
+  const missing = REQUIRED_HEADERS.filter((header) => !headerSet.has(header.toLowerCase()))
   if (missing.length > 0) {
     return {
       bank: null,
-      issues: [{ line: 1, field: 'header', message: `缺少列：${missing.join(', ')}` }],
+      issues: [{ line: 1, field: 'header', message: `缺少必需列：${missing.join(', ')}` }],
       questionCount: 0,
     }
   }
   const seen = new Set<string>()
   const questions: ImportQuestionInput[] = []
+  // CSV 可选的 title 列：所有行取第一个非空值作为题库名。
+  let csvTitle = ''
   for (let i = 1; i < lines.length; i += 1) {
     const line = lines[i]
     if (!line.trim()) continue
-    const cells = splitCsvLine(line)
+    const cells = repairUnquotedAnswer(splitCsvLine(line), headers)
     const row: Record<string, unknown> = {}
     headers.forEach((header, index) => {
       const key = HEADERS.find((candidate) => candidate.toLowerCase() === header.toLowerCase())
       if (key) row[key] = cells[index] ?? ''
     })
+    if (!csvTitle) csvTitle = asString(row.title)
     const seed = seedFromRow(row, i + 1, issues)
     if (!seed) continue
     if (seen.has(seed.stem)) {
@@ -300,7 +358,7 @@ export function parseImportCsv(raw: string): ParseResult {
   if (questions.length === 0) {
     return { bank: null, issues, questionCount: 0 }
   }
-  const meta = normalizeMeta({})
+  const meta = normalizeMeta(csvTitle ? { title: csvTitle } : {})
   return { bank: { ...meta, questions }, issues, questionCount: questions.length }
 }
 
@@ -311,6 +369,18 @@ export function detectFormat(fileName: string): ImportFormat | null {
   if (lower.endsWith('.json')) return 'json'
   if (lower.endsWith('.csv')) return 'csv'
   return null
+}
+
+/**
+ * 按内容推断格式，供「直接粘贴」场景使用。
+ *
+ * 粘贴时没有文件名可用，只能看首字符：以 `{` 或 `[` 开头视为 JSON，
+ * 否则按 CSV 处理。否则用户粘贴 CSV 会被强制当作 JSON 解析而失败。
+ */
+export function detectFormatFromContent(raw: string): ImportFormat {
+  const head = raw.trimStart()
+  if (head.startsWith('{') || head.startsWith('[')) return 'json'
+  return 'csv'
 }
 
 export function toQuestionSeeds(questions: ImportQuestionInput[]): QuestionSeed[] {

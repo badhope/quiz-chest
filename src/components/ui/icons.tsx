@@ -127,6 +127,7 @@ export {
   Clock,
   Download,
   Flame,
+  Grid3x3,
   House,
   Layers,
   LayoutGrid,

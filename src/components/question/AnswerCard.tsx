@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import type { Question } from '../../data/types'
 import { isCorrect } from '../../lib/quiz'
 import { ChevronDown } from '../ui/icons'
@@ -8,23 +7,27 @@ export interface AnswerCardProps {
   answers: Record<string, number[]>
   checked?: Record<string, boolean>
   currentIndex: number
+  open: boolean
+  onToggle: () => void
   onJump: (index: number) => void
 }
 
 /**
- * 答题卡。默认收起，展开后按题号跳转。
- * 移动端点击后自动收起，避免遮挡题目（由调用方 CSS 断点配合）。
+ * 答题卡。桌面端是侧栏内的折叠面板；≤560px 时随 `.outline-open`
+ * 变成底部抽屉，因此开关状态必须由父级持有，不能内部自管。
  */
-export function AnswerCard({ questions, answers, checked, currentIndex, onJump }: AnswerCardProps) {
-  const [open, setOpen] = useState(false)
-
+export function AnswerCard({
+  questions,
+  answers,
+  checked,
+  currentIndex,
+  open,
+  onToggle,
+  onJump,
+}: AnswerCardProps) {
   return (
     <div className="aside-block outline-block">
-      <button
-        className="aside-title-button"
-        onClick={() => setOpen((value) => !value)}
-        aria-expanded={open}
-      >
+      <button className="aside-title-button" onClick={onToggle} aria-expanded={open}>
         <span className="aside-title">答题卡</span>
         <ChevronDown className={open ? ' flip' : ''} />
       </button>
@@ -44,10 +47,7 @@ export function AnswerCard({ questions, answers, checked, currentIndex, onJump }
                 className={`outline-cell${picked ? ' picked' : ''}${stateClass}${
                   questionIndex === currentIndex ? ' current' : ''
                 }`}
-                onClick={() => {
-                  onJump(questionIndex)
-                  if (window.matchMedia('(max-width: 560px)').matches) setOpen(false)
-                }}
+                onClick={() => onJump(questionIndex)}
                 aria-label={`第 ${questionIndex + 1} 题${picked ? '，已作答' : '，未作答'}`}
                 aria-current={questionIndex === currentIndex ? 'true' : undefined}
               >

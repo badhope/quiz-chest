@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { detectFormat, normalizeId, parseImportCsv, parseImportJson } from './importer'
+import {
+  detectFormat,
+  detectFormatFromContent,
+  normalizeId,
+  parseImportCsv,
+  parseImportJson,
+} from './importer'
 
 const validBank = {
   title: '前端面试 300 题',
@@ -153,5 +159,58 @@ describe('helpers', () => {
     expect(a).not.toBe(b)
     expect(normalizeId('!!!', 3)).toMatch(/^[a-z0-9-]*-3$/)
     expect(normalizeId('Front End', 4)).toMatch(/^front.*end-4$/)
+  })
+})
+
+describe('detectFormatFromContent', () => {
+  it('treats object and array payloads as JSON', () => {
+    expect(detectFormatFromContent('{"title":"x"}')).toBe('json')
+    expect(detectFormatFromContent('  [{"stem":"a"}]')).toBe('json')
+  })
+
+  it('treats everything else as CSV', () => {
+    expect(detectFormatFromContent('stem,optionA\n题干,选项')).toBe('csv')
+    expect(detectFormatFromContent('\n\nstem,answer')).toBe('csv')
+  })
+})
+
+describe('parseImportCsv tolerance', () => {
+  it('accepts a minimal header set without optional columns', () => {
+    const csv = 'stem,optionA,optionB,answer,explanation\n1+1 等于几,1,2,B,基础加法运算'
+    const result = parseImportCsv(csv)
+    expect(result.bank).not.toBeNull()
+    expect(result.questionCount).toBe(1)
+    expect(result.issues).toHaveLength(0)
+  })
+
+  it('uses the title column to name the bank', () => {
+    const csv = [
+      'title,stem,optionA,optionB,answer,explanation',
+      '小学数学,1+1 等于几,1,2,B,基础加法运算',
+      '小学数学,2+2 等于几,3,4,B,基础加法运算',
+    ].join('\n')
+    expect(parseImportCsv(csv).bank?.title).toBe('小学数学')
+  })
+
+  it('parses multi-answer separators B;D and B,D and B、D', () => {
+    for (const answer of ['B;D', 'B,D', 'B、D', 'B/D']) {
+      const csv = [
+        'stem,optionA,optionB,optionC,optionD,answer,explanation,type',
+        `下列哪些是偶数,1,2,3,4,${answer},偶数定义说明,multiple`,
+      ].join('\n')
+      const result = parseImportCsv(csv)
+      expect(result.bank?.questions[0].answer, answer).toEqual([1, 3])
+    }
+  })
+
+  it('parses numeric answer indexes as 1-based positions', () => {
+    const csv = 'stem,optionA,optionB,optionC,answer,explanation,type\n选两个,1,2,3,"1,3",多选说明,multiple'
+    expect(parseImportCsv(csv).bank?.questions[0].answer).toEqual([0, 2])
+  })
+
+  it('reports a clear error when a required column is missing', () => {
+    const result = parseImportCsv('stem,optionA,answer\n题干,选项,B')
+    expect(result.bank).toBeNull()
+    expect(result.issues[0].message).toContain('缺少必需列')
   })
 })
