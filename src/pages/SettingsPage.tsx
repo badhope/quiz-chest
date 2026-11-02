@@ -4,6 +4,7 @@ import { collections } from '../data/taxonomy'
 import { getQuestion, totalQuestions } from '../data'
 import { collectionTitleOf } from '../lib/search'
 import { dateStamp, downloadCsv, historyToCsv, wrongBookToCsv } from '../lib/csvExport'
+import { APP_VERSION, versionLabel } from '../lib/version'
 import { ArrowRight, Download, Menu, Settings, Sun, Moon, RotateCcw, Upload } from '../components/ui/icons'
 
 export function SettingsPage() {
@@ -214,7 +215,7 @@ export function SettingsPage() {
       <section className="settings-group about-group">
         <div className="settings-group-head">
           <h2 className="serif">关于题匣</h2>
-          <span>版本 1.0.0</span>
+          <span>版本 {versionLabel(APP_VERSION)}</span>
         </div>
         <p className="about-copy">
           题匣是一个本地优先的题库应用：导入自有题库后，可在浏览器、桌面（Tauri）或安卓（Capacitor）

@@ -1,6 +1,11 @@
 import { spawnSync } from 'node:child_process'
 
+/**
+ * 统一质量门禁。顺序有意设计：越便宜、越早能抓到问题的检查越靠前，
+ * 失败即中止，避免在脏构建上浪费后续步骤。
+ */
 const steps = [
+  ['version', 'node', ['scripts/sync-version.mjs', 'check']],
   ['typecheck', 'npx', ['tsc', '-b', '--pretty', 'false']],
   ['lint', 'npx', ['eslint', '.']],
   ['test', 'npx', ['vitest', 'run']],

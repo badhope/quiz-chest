@@ -1,7 +1,8 @@
 import { create } from 'zustand'
-import { persist } from 'zustand/middleware'
+import { persist, createJSONStorage } from 'zustand/middleware'
 import type { SessionMode } from '../lib/quiz'
 import type { QuestionSeed } from '../data/types'
+import { resilientStorage } from '../lib/storage'
 
 export interface ImportedBank {
   id: string
@@ -219,6 +220,7 @@ export const useAppStore = create<AppState>()(
     {
       name: 'tiyu-store-v1',
       version: 3,
+      storage: createJSONStorage(() => resilientStorage),
       migrate: (persisted, version) => {
         const fallback = {
           settings: initialSettings,

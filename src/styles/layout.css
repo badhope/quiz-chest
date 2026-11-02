@@ -483,3 +483,31 @@
     font-size: 15px;
   }
 }
+
+/* 本地存储降级提示：置顶横幅，不遮挡导航与内容操作。 */
+.storage-banner {
+  position: sticky;
+  top: 0;
+  z-index: 45;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px clamp(16px, 4vw, 32px);
+  border-bottom: 1px solid color-mix(in srgb, var(--gold) 40%, var(--line));
+  background: color-mix(in srgb, var(--gold) 12%, var(--paper));
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.storage-banner p {
+  margin: 0;
+}
+
+.storage-banner-icon {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  margin-top: 2px;
+  color: var(--gold);
+}

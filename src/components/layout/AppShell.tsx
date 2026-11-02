@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Outlet, useLocation } from 'react-router-dom'
 import { Sidebar, MobileNav } from './Sidebar'
+import { StorageBanner } from './StorageBanner'
 import { SearchDialog } from '../search/SearchDialog'
 import { useAppStore } from '../../store/useAppStore'
 import { useBrand } from '../../hooks/useBrand'
@@ -96,6 +97,7 @@ export function AppShell() {
       <a className="skip-link" href="#main">
         跳到主要内容
       </a>
+      <StorageBanner />
       <Sidebar open={navOpen} onClose={() => setNavOpen(false)} />
       {navOpen ? (
         <div className="mobile-scrim" onClick={() => setNavOpen(false)} aria-hidden="true" />
