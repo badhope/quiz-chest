@@ -37,13 +37,19 @@ export function getStorageHealth(): { health: StorageHealth; message: string | n
   return { health, message: lastMessage }
 }
 
+/**
+ * 探测 localStorage 是否可访问。
+ *
+ * 只做读取探测，不做写入探测：写入探测会在「配额已满」时也失败，
+ * 从而把「空间不足」误判成「完全不可用」，两种情况的用户提示完全不同。
+ * 访问属性或读取 length 抛错，才是真正的不可用（隐私模式 / 权限受限）。
+ */
 function probe(): Storage | null {
   try {
     const store = globalThis.localStorage
     if (!store) return null
-    const key = '__quizchest_probe__'
-    store.setItem(key, '1')
-    store.removeItem(key)
+    // 访问 length 会触发真实存储访问，能暴露 SecurityError。
+    void store.length
     return store
   } catch {
     return null

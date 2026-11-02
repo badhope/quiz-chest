@@ -511,3 +511,41 @@
   margin-top: 2px;
   color: var(--gold);
 }
+
+/* 局部错误边界兜底样式：保持可读、可恢复，不遮挡全局导航。 */
+.error-fallback {
+  max-width: 620px;
+  margin: clamp(24px, 6vw, 72px) auto;
+  padding: clamp(20px, 4vw, 32px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--paper-raised);
+}
+
+.error-fallback h2 {
+  margin: 0 0 8px;
+  font-size: 22px;
+}
+
+.error-fallback p {
+  margin: 0 0 14px;
+  color: var(--ink-muted);
+  line-height: 1.7;
+}
+
+.error-fallback-detail {
+  margin: 0 0 16px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  color: var(--danger);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.error-fallback-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
