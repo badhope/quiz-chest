@@ -7,7 +7,7 @@
 [English](README.md) · [简体中文](README.zh-CN.md)
 
 <p align="center">
-  <img src="docs/screenshots/home.png" alt="题匣首页" width="900">
+  <img src="docs/screenshots/home.webp" alt="题匣首页" width="900">
 </p>
 
 ## 它能做什么
@@ -28,12 +28,12 @@
 
 <table>
 <tr>
-<td width="50%"><img src="docs/screenshots/catalog.png" alt="题库总览"><br><sub><b>题库总览</b> — 领域树、学段筛选、题库卡片</sub></td>
-<td width="50%"><img src="docs/screenshots/practice.png" alt="答题页面"><br><sub><b>答题</b> — 即时判分并展示解析</sub></td>
+<td width="50%"><img src="docs/screenshots/catalog.webp" alt="题库总览"><br><sub><b>题库总览</b> — 领域树、学段筛选、题库卡片</sub></td>
+<td width="50%"><img src="docs/screenshots/practice.webp" alt="答题页面"><br><sub><b>答题</b> — 即时判分并展示解析</sub></td>
 </tr>
 <tr>
-<td width="50%"><img src="docs/screenshots/stats.png" alt="学习统计"><br><sub><b>学习统计</b> — 作答量、正确率走势、领域分布</sub></td>
-<td width="50%"><img src="docs/screenshots/wrong.png" alt="错题本"><br><sub><b>错题本</b> — 每道错题都按错误次数记录</sub></td>
+<td width="50%"><img src="docs/screenshots/stats.webp" alt="学习统计"><br><sub><b>学习统计</b> — 作答量、正确率走势、领域分布</sub></td>
+<td width="50%"><img src="docs/screenshots/wrong.webp" alt="错题本"><br><sub><b>错题本</b> — 每道错题都按错误次数记录</sub></td>
 </tr>
 </table>
 

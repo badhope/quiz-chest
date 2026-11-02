@@ -8,7 +8,7 @@ mistakes and watch your accuracy climb — no account, no server, no telemetry.
 [English](README.md) · [简体中文](README.zh-CN.md)
 
 <p align="center">
-  <img src="docs/screenshots/home.png" alt="QuizChest home screen" width="900">
+  <img src="docs/screenshots/home.webp" alt="QuizChest home screen" width="900">
 </p>
 
 ## What it does
@@ -30,12 +30,12 @@ fully functional practice bank in under a second, and everything stays on your m
 
 <table>
 <tr>
-<td width="50%"><img src="docs/screenshots/catalog.png" alt="Question bank catalogue"><br><sub><b>Catalogue</b> — domain tree, stage filters, bank cards</sub></td>
-<td width="50%"><img src="docs/screenshots/practice.png" alt="Practice screen"><br><sub><b>Practice</b> — instant marking with explanations</sub></td>
+<td width="50%"><img src="docs/screenshots/catalog.webp" alt="Question bank catalogue"><br><sub><b>Catalogue</b> — domain tree, stage filters, bank cards</sub></td>
+<td width="50%"><img src="docs/screenshots/practice.webp" alt="Practice screen"><br><sub><b>Practice</b> — instant marking with explanations</sub></td>
 </tr>
 <tr>
-<td width="50%"><img src="docs/screenshots/stats.png" alt="Learning statistics"><br><sub><b>Statistics</b> — volume, accuracy trend, domain split</sub></td>
-<td width="50%"><img src="docs/screenshots/wrong.png" alt="Wrong answer book"><br><sub><b>Wrong book</b> — every mistake, tracked by count</sub></td>
+<td width="50%"><img src="docs/screenshots/stats.webp" alt="Learning statistics"><br><sub><b>Statistics</b> — volume, accuracy trend, domain split</sub></td>
+<td width="50%"><img src="docs/screenshots/wrong.webp" alt="Wrong answer book"><br><sub><b>Wrong book</b> — every mistake, tracked by count</sub></td>
 </tr>
 </table>
 
