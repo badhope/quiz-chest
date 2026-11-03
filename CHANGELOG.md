@@ -23,6 +23,12 @@
 - 设置页数据概览 6 项指标塞进 5 列网格，末行出现空白占位格
   （改为自适应列数，移动端回落 3 列 / 2 列）
 
+### Build
+
+- 用 1.2.0 重新构建三端产物：NSIS 安装包、MSI 安装包与 Android debug APK，
+  产物名已统一为 `QuizChest_<version>_*` / `quizchest-<version>-debug.apk`，
+  `artifacts/` 下的旧品牌文件已清理
+
 ## [1.1.0] - 2026-11-02
 
 ### Added

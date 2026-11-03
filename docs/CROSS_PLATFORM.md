@@ -95,7 +95,10 @@ scripts/build-desktop.cmd              # 产出 NSIS/MSI 安装包
 
 Windows 推荐在 Git Bash 中执行 `scripts/build-desktop.cmd`：脚本会自动查找 Visual Studio C++ Build Tools，注入正确的 MSVC 链接器，再调用本地 Tauri CLI，避免 Git Bash 自带 `link.exe` 抢占。
 
-产物位置：`src-tauri/target/release/bundle/`（Windows NSIS / MSI；MSI 需要 WiX 下载）。二进制位于 `src-tauri/target/release/tiyu-desktop.exe`。
+产物位置：`src-tauri/target/release/bundle/nsis/QuizChest_<version>_x64-setup.exe`
+与 `bundle/msi/QuizChest_<version>_x64_en-US.msi`（MSI 需要 WiX 下载）。
+二进制位于 `src-tauri/target/release/tiyu-desktop.exe`（crate 名保留历史命名，
+用户可见名称由 `tauri.conf.json` 的 `productName` 决定）。
 
 桌面端注意事项：
 
@@ -125,7 +128,12 @@ npx cap sync android
 cd android && "C:/Dev/gradle-8.14.3/gradle-8.14.3/bin/gradle" assembleDebug --no-daemon
 ```
 
-产物：`android/app/build/outputs/apk/debug/app-debug.apk`（4.4 MB），已复制到 `artifacts/tiyu-1.0.0-debug.apk`。
+产物：`android/app/build/outputs/apk/debug/app-debug.apk`（约 4.4 MB），已复制到
+`artifacts/quizchest-<version>-debug.apk`（当前为 `quizchest-1.2.0-debug.apk`）。
+
+`app/build.gradle` 中的 `versionName` / `versionCode` 由 `scripts/sync-version.mjs`
+统一维护，`versionCode` 按 `major*1_000_000 + minor*1_000 + patch` 推导，
+不要手工修改。完整发布流程见 [RELEASING.md](RELEASING.md)。
 
 > 注意：`gradle/wrapper/gradle-wrapper.properties` 默认指向 services.gradle.org，本机网络不可达；因此实际构建使用本地 Gradle 8.14.3，并设置 `GRADLE_USER_HOME` 到短路径（避免 Windows 长路径与 JVM 内存问题）。`org.gradle.jvmargs` 控制在 1024m，否则 16 GB 内存机器上 daemon 会 OOM。
 
@@ -208,3 +216,14 @@ pnpm build         # 生产构建 + PWA 生成
 ```
 
 Web、桌面与安卓共用前端质量门禁，但 Web 验证不能替代原生端验证。桌面与安卓还需分别构建并在对应环境检查路由、WebView、系统返回键、状态栏及数据持久化等行为。
+
+### v1.2.0 验证记录
+
+| 端 | 产物 | 已核验 |
+| --- | --- | --- |
+| Windows 桌面（NSIS） | `QuizChest_1.2.0_x64-setup.exe` (2.16 MB) | 安装包 `ProductName=QuizChest`、`FileVersion=1.2.0`；`tiyu-desktop.exe` 实际启动，窗口标题「题匣 · QuizChest」，首页完整渲染 |
+| Windows 桌面（MSI） | `QuizChest_1.2.0_x64_en-US.msi` (3.12 MB) | 构建成功，未单独安装验证 |
+| Android（debug） | `quizchest-1.2.0-debug.apk` (4.35 MB) | `package=com.tiyu.questionbank`、`versionName=1.2.0`、`versionCode=1002000`、`application-label=题匣`；APK 内 `assets/public` 含 12 个条目（index.html、全部 JS/CSS、图标），bundle 内含 `1.2.0` 与备份功能标记 |
+
+Android 模拟器在本宿主不可用（嵌套虚拟化无 VT-x），因此未做真机/模拟器内运行验证；
+改为解包 APK 校验资源完整性与元数据。
