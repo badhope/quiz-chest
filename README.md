@@ -59,7 +59,9 @@ pnpm build:native && npx cap sync android   # then build in android/ with Gradle
 ```
 
 Native shells use hash routing and disable the service worker; the web build uses
-browser history routing. Both read and write the same `localStorage` schema.
+browser history routing. All three share one data-layer interface
+(`src/services/repository.ts`), so the engine underneath can change without
+touching the callers.
 
 ## Import formats
 
@@ -78,17 +80,25 @@ Full field reference: [docs/IMPORT_FORMAT.md](docs/IMPORT_FORMAT.md).
 
 ## Your data
 
-Everything lives in `localStorage` under the key `tiyu-store-v1`, including imported
-banks, wrong-book entries, favourites, history and settings. There is no network code
-in the application — no `fetch`, no analytics, no sync.
+QuizChest ships its own on-device database. There is no server, and no data ever
+leaves the machine:
+
+| Runtime | Engine | Location |
+| --- | --- | --- |
+| Desktop (Tauri 2) | SQLite via Rust `rusqlite` | app data dir, `com.tiyu.questionbank/quizchest.db` |
+| Web / PWA / Android (Capacitor) | IndexedDB | site storage, database `quizchest` |
+
+The desktop database is a plain SQLite file — open it with any SQLite tool. Settings
+→ *Local database* shows the live driver and the exact path.
 
 **Back up before you clean.** Settings → *Full backup and restore* exports a single
 JSON file containing every bank, mistake, favourite, session, paper and preference.
 Restore it on any device to pick up exactly where you left off.
 
-Storage failures are handled explicitly: if the browser denies access or the quota is
-exhausted, QuizChest keeps working from memory for the session and tells you to export
-your data rather than silently dropping it.
+If the database is unavailable (private mode, restricted permissions), QuizChest keeps
+working from memory for the session and says so explicitly rather than silently losing
+writes. Legacy `localStorage` data is migrated into the database on first launch and the
+old key is removed.
 
 ## Built-in sample content
 
@@ -103,10 +113,11 @@ no hosted question service.
 
 ```
 src/
-├─ data/        taxonomy, sample banks, question seeds
-├─ lib/         grading, stats, storage, import/export, strategy, paper building
-├─ hooks/       session state, timers, brand, service worker, storage health
-├─ store/       Zustand + persist with versioned migration
+├─ data/        taxonomy, sample banks, question seeds, record types
+├─ services/    data layer: SQLite / IndexedDB / memory drivers and selection
+├─ lib/         grading, stats, import/export, strategy, paper building
+├─ hooks/       session state, timers, brand, service worker, data-layer status
+├─ store/       Zustand state with startup hydrate and async persistence
 ├─ components/  layout, question runner, charts, UI primitives
 ├─ pages/       route-level screens
 └─ styles/      design tokens, layout, page and practice styles
@@ -117,8 +128,11 @@ Design decisions worth knowing:
 - **Logic is separated from rendering.** All session rules live in
   `usePracticeSession`; `PracticeRunner` only maps state to markup. That is why the
   practice flow can be unit-tested without a browser.
-- **Storage is fault-tolerant by design.** `src/lib/storage.ts` wraps `localStorage`
-  with quota detection and an in-memory fallback.
+- **The data layer is swappable.** Pages depend only on `src/services/repository.ts`;
+  desktop runs SQLite, web runs IndexedDB, and changing engines does not touch screens.
+- **Failed writes are visible.** A write updates memory first so the UI stays
+  responsive, then persists; a failure lands in `persistenceError` and is shown in
+  Settings instead of pretending the save succeeded.
 - **Failures are contained.** A route-level `ErrorBoundary` keeps a broken page from
   taking down the shell.
 - **Charts are lazy.** ECharts loads only on `/stats`, keeping the initial bundle at
@@ -132,7 +146,8 @@ pnpm check
 
 Runs, in order: version consistency → TypeScript → ESLint → Vitest → production build.
 The suite covers question-bank integrity, grading, session summaries, strategies,
-import/export round-trips, CSV export, storage fallbacks and the practice component.
+import/export round-trips, CSV export, both data-layer drivers, store-to-database
+persistence and the practice component.
 
 ## Project management
 

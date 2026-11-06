@@ -1,71 +1,31 @@
 import { create } from 'zustand'
-import { persist, createJSONStorage } from 'zustand/middleware'
-import type { SessionMode } from '../lib/quiz'
-import type { QuestionSeed } from '../data/types'
+import type {
+  AppSettings,
+  DataSnapshot,
+  DailyStat,
+  HistoryEntry,
+  ImportedBank,
+  PaperRecord,
+  WrongEntry,
+} from '../data/records'
+import { DEFAULT_SETTINGS, emptySnapshot } from '../services/repository'
+import { getRepository, setRepositoryForTest } from '../services/dataLayer'
+import type { Repository } from '../services/repository'
 import { resilientStorage } from '../lib/storage'
 
-export interface ImportedBank {
-  id: string
-  title: string
-  subtitle: string
-  description: string
-  exam: string
-  icon: string
-  accent: string
-  level: '入门' | '进阶' | '挑战'
-  durationMin: number
-  tags: string[]
-  importedAt: number
-  questions: QuestionSeed[]
+export type {
+  AppSettings,
+  DailyStat,
+  HistoryEntry,
+  ImportedBank,
+  PaperRecord,
+  WrongEntry,
 }
 
-export interface WrongEntry {
-  questionId: string
-  collectionId: string
-  wrongCount: number
-  lastWrongAt: number
-  lastSelection: number[]
-}
+/** 旧版 localStorage 键，仅用于一次性迁移。 */
+const LEGACY_STORAGE_KEY = 'tiyu-store-v1'
 
-export interface HistoryEntry {
-  id: string
-  mode: SessionMode
-  collectionId: string
-  collectionTitle: string
-  domainId?: string
-  answered: number
-  correct: number
-  wrong: number
-  skipped: number
-  total: number
-  accuracy: number
-  durationSec: number
-  finishedAt: number
-  dateKey: string
-}
-
-export interface PaperRecord {
-  id: string
-  title: string
-  collectionIds: string[]
-  count: number
-  durationMin: number
-  order: 'random' | 'sequence'
-  createdAt: number
-}
-
-export interface DailyStat {
-  date: string
-  answered: number
-  correct: number
-}
-
-export interface AppSettings {
-  theme: 'light' | 'dark'
-  fontScale: 'normal' | 'large'
-  autoNext: boolean
-  showSampleBanks: boolean
-}
+export type HydrationStatus = 'idle' | 'loading' | 'ready' | 'error'
 
 interface AppState {
   settings: AppSettings
@@ -76,6 +36,12 @@ interface AppState {
   lastCollectionId: string | null
   banks: ImportedBank[]
   banksVersion: number
+  papers: PaperRecord[]
+  hydration: HydrationStatus
+  hydrationError: string | null
+  persistenceError: string | null
+
+  hydrate: () => Promise<void>
   setTheme: (theme: AppSettings['theme']) => void
   toggleTheme: () => void
   setFontScale: (scale: AppSettings['fontScale']) => void
@@ -91,14 +57,9 @@ interface AppState {
   setLastCollection: (collectionId: string) => void
   addBank: (bank: ImportedBank) => void
   removeBank: (bankId: string) => void
-  papers: PaperRecord[]
   addPaper: (paper: PaperRecord) => void
   removePaper: (paperId: string) => void
   resetProgress: () => void
-  /**
-   * 用备份包整体替换本机数据。
-   * 这是一次性全量覆盖，调用方必须先向用户确认。
-   */
   restoreBackup: (data: {
     settings: AppSettings
     favorites: string[]
@@ -110,186 +71,268 @@ interface AppState {
   }) => void
 }
 
-const initialSettings: AppSettings = {
-  theme: 'light',
-  fontScale: 'normal',
-  autoNext: false,
-  showSampleBanks: true,
+let repository: Repository | null = null
+
+/**
+ * 写操作统一汇入此处：先更新内存状态让界面立刻响应，
+ * 再异步落库。落库失败不静默——把错误写进 `persistenceError`
+ * 供界面提示，否则用户会误以为数据已保存。
+ */
+function persist(task: (repo: Repository) => Promise<void>): void {
+  if (!repository) return
+  void task(repository).catch((error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error)
+    useAppStore.setState({ persistenceError: message })
+  })
 }
 
-export const useAppStore = create<AppState>()(
-  persist(
-    (set) => ({
-      settings: initialSettings,
+export const useAppStore = create<AppState>()((set, get) => ({
+  settings: { ...DEFAULT_SETTINGS },
+  favorites: [],
+  wrongBook: {},
+  history: [],
+  daily: {},
+  lastCollectionId: null,
+  banks: [],
+  banksVersion: 0,
+  papers: [],
+  hydration: 'idle',
+  hydrationError: null,
+  persistenceError: null,
+
+  hydrate: async () => {
+    if (get().hydration === 'loading' || get().hydration === 'ready') return
+    set({ hydration: 'loading', hydrationError: null })
+    try {
+      repository = await getRepository()
+      const snapshot = await repository.load()
+      const migrated = await migrateLegacyStorage(snapshot)
+      set({
+        ...migrated,
+        banksVersion: migrated.banksVersion,
+        hydration: 'ready',
+      })
+    } catch (error) {
+      set({
+        hydration: 'error',
+        hydrationError: error instanceof Error ? error.message : String(error),
+      })
+    }
+  },
+
+  setTheme: (theme) => {
+    set((state) => ({ settings: { ...state.settings, theme } }))
+    persist((repo) => repo.saveSettings(get().settings))
+  },
+  toggleTheme: () => {
+    set((state) => ({
+      settings: {
+        ...state.settings,
+        theme: state.settings.theme === 'light' ? 'dark' : 'light',
+      },
+    }))
+    persist((repo) => repo.saveSettings(get().settings))
+  },
+  setFontScale: (fontScale) => {
+    set((state) => ({ settings: { ...state.settings, fontScale } }))
+    persist((repo) => repo.saveSettings(get().settings))
+  },
+  setAutoNext: (autoNext) => {
+    set((state) => ({ settings: { ...state.settings, autoNext } }))
+    persist((repo) => repo.saveSettings(get().settings))
+  },
+  setShowSampleBanks: (showSampleBanks) => {
+    set((state) => ({ settings: { ...state.settings, showSampleBanks } }))
+    persist((repo) => repo.saveSettings(get().settings))
+  },
+
+  toggleFavorite: (questionId) => {
+    const favorite = !get().favorites.includes(questionId)
+    set((state) => ({
+      favorites: favorite
+        ? [...state.favorites, questionId]
+        : state.favorites.filter((id) => id !== questionId),
+    }))
+    persist((repo) => repo.setFavorite(questionId, favorite))
+  },
+  clearFavorites: () => {
+    set({ favorites: [] })
+    persist((repo) => repo.clearFavorites())
+  },
+
+  recordWrong: (entry) => {
+    const existing = get().wrongBook[entry.questionId]
+    const next: WrongEntry = {
+      ...entry,
+      wrongCount: (existing?.wrongCount ?? 0) + 1,
+      lastWrongAt: Date.now(),
+    }
+    set((state) => ({
+      wrongBook: { ...state.wrongBook, [entry.questionId]: next },
+    }))
+    persist((repo) => repo.recordWrong(next, true))
+  },
+  removeWrong: (questionId) => {
+    set((state) => {
+      const next = { ...state.wrongBook }
+      delete next[questionId]
+      return { wrongBook: next }
+    })
+    persist((repo) => repo.removeWrong(questionId))
+  },
+  clearWrongBook: () => {
+    set({ wrongBook: {} })
+    persist((repo) => repo.clearWrongBook())
+  },
+
+  addHistory: (entry) => {
+    set((state) => {
+      const current = state.daily[entry.dateKey] ?? {
+        date: entry.dateKey,
+        answered: 0,
+        correct: 0,
+      }
+      return {
+        history: [entry, ...state.history].slice(0, 100),
+        daily: {
+          ...state.daily,
+          [entry.dateKey]: {
+            ...current,
+            answered: current.answered + entry.answered,
+            correct: current.correct + entry.correct,
+          },
+        },
+      }
+    })
+    persist((repo) => repo.addHistory(entry))
+  },
+  clearHistory: () => {
+    set({ history: [], daily: {} })
+    persist((repo) => repo.clearHistory())
+  },
+
+  setLastCollection: (collectionId) => {
+    set({ lastCollectionId: collectionId })
+    persist((repo) => repo.setLastCollection(collectionId))
+  },
+
+  addBank: (bank) => {
+    set((state) => ({
+      banks: [...state.banks.filter((item) => item.id !== bank.id), bank],
+      banksVersion: state.banksVersion + 1,
+    }))
+    persist((repo) => repo.upsertBank(bank))
+  },
+
+  removeBank: (bankId) => {
+    set((state) => ({
+      banks: state.banks.filter((item) => item.id !== bankId),
+      banksVersion: state.banksVersion + 1,
+    }))
+    persist((repo) => repo.deleteBank(bankId))
+  },
+
+  addPaper: (paper) => {
+    set((state) => ({
+      papers: [paper, ...state.papers.filter((item) => item.id !== paper.id)].slice(0, 20),
+    }))
+    persist((repo) => repo.addPaper(paper))
+  },
+
+  removePaper: (paperId) => {
+    set((state) => ({ papers: state.papers.filter((item) => item.id !== paperId) }))
+    persist((repo) => repo.removePaper(paperId))
+  },
+
+  resetProgress: () => {
+    set({
       favorites: [],
       wrongBook: {},
       history: [],
       daily: {},
       lastCollectionId: null,
-      banks: [],
-      banksVersion: 0,
-      papers: [],
+    })
+    persist((repo) => repo.resetProgress())
+  },
 
-      setTheme: (theme) => set((state) => ({ settings: { ...state.settings, theme } })),
-      toggleTheme: () =>
-        set((state) => ({
-          settings: {
-            ...state.settings,
-            theme: state.settings.theme === 'light' ? 'dark' : 'light',
-          },
-        })),
-      setFontScale: (fontScale) =>
-        set((state) => ({ settings: { ...state.settings, fontScale } })),
-      setAutoNext: (autoNext) =>
-        set((state) => ({ settings: { ...state.settings, autoNext } })),
+  restoreBackup: (data) => {
+    set((state) => ({
+      settings: { ...state.settings, ...data.settings },
+      favorites: data.favorites,
+      wrongBook: data.wrongBook,
+      history: data.history,
+      daily: data.daily,
+      banks: data.banks,
+      banksVersion: state.banksVersion + 1,
+      papers: data.papers,
+      lastCollectionId: null,
+    }))
+    const next: DataSnapshot = {
+      settings: { ...get().settings, ...data.settings },
+      favorites: data.favorites,
+      wrongBook: data.wrongBook,
+      history: data.history,
+      daily: data.daily,
+      lastCollectionId: null,
+      banks: data.banks,
+      papers: data.papers,
+    }
+    persist((repo) => repo.replaceAll(next))
+  },
+}))
 
-      setShowSampleBanks: (showSampleBanks) =>
-        set((state) => ({ settings: { ...state.settings, showSampleBanks } })),
+/**
+ * 一次性迁移：旧版本把整个状态存在 localStorage 里。
+ *
+ * 只在数据库为空时执行，避免覆盖用户已经产生的新数据；
+ * 迁移成功后删除旧键，防止重复导入。迁移失败则保留旧键，用户仍有原始数据。
+ */
+async function migrateLegacyStorage(
+  snapshot: DataSnapshot,
+): Promise<DataSnapshot & { banksVersion: number }> {
+  const isEmpty =
+    snapshot.banks.length === 0 &&
+    snapshot.history.length === 0 &&
+    snapshot.favorites.length === 0 &&
+    snapshot.papers.length === 0 &&
+    Object.keys(snapshot.wrongBook).length === 0
 
-      toggleFavorite: (questionId) =>
-        set((state) => ({
-          favorites: state.favorites.includes(questionId)
-            ? state.favorites.filter((id) => id !== questionId)
-            : [...state.favorites, questionId],
-        })),
-      clearFavorites: () => set({ favorites: [] }),
+  if (!isEmpty || !repository) return { ...snapshot, banksVersion: 0 }
 
-      recordWrong: (entry) =>
-        set((state) => {
-          const existing = state.wrongBook[entry.questionId]
-          return {
-            wrongBook: {
-              ...state.wrongBook,
-              [entry.questionId]: {
-                ...entry,
-                wrongCount: (existing?.wrongCount ?? 0) + 1,
-                lastWrongAt: Date.now(),
-              },
-            },
-          }
-        }),
-      removeWrong: (questionId) =>
-        set((state) => {
-          const next = { ...state.wrongBook }
-          delete next[questionId]
-          return { wrongBook: next }
-        }),
-      clearWrongBook: () => set({ wrongBook: {} }),
+  const raw = resilientStorage.getItem(LEGACY_STORAGE_KEY)
+  if (!raw) return { ...snapshot, banksVersion: 0 }
 
-      addHistory: (entry) =>
-        set((state) => {
-          const daily = { ...state.daily }
-          const current = daily[entry.dateKey] ?? {
-            date: entry.dateKey,
-            answered: 0,
-            correct: 0,
-          }
-          daily[entry.dateKey] = {
-            ...current,
-            answered: current.answered + entry.answered,
-            correct: current.correct + entry.correct,
-          }
-          return {
-            history: [entry, ...state.history].slice(0, 100),
-            daily,
-          }
-        }),
-      clearHistory: () => set({ history: [], daily: {} }),
+  try {
+    const parsed = JSON.parse(raw) as { state?: Partial<DataSnapshot>; version?: number }
+    const legacy = parsed.state
+    if (!legacy) return { ...snapshot, banksVersion: 0 }
 
-      setLastCollection: (collectionId) => set({ lastCollectionId: collectionId }),
+    const merged: DataSnapshot = {
+      settings: { ...DEFAULT_SETTINGS, ...(legacy.settings ?? {}) },
+      favorites: legacy.favorites ?? [],
+      wrongBook: legacy.wrongBook ?? {},
+      history: legacy.history ?? [],
+      daily: legacy.daily ?? {},
+      lastCollectionId: legacy.lastCollectionId ?? null,
+      banks: legacy.banks ?? [],
+      papers: legacy.papers ?? [],
+    }
+    await repository.replaceAll(merged)
+    resilientStorage.removeItem(LEGACY_STORAGE_KEY)
+    return { ...merged, banksVersion: 1 }
+  } catch {
+    return { ...snapshot, banksVersion: 0 }
+  }
+}
 
-      addBank: (bank) =>
-        set((state) => ({
-          banks: [
-            ...state.banks.filter((item) => item.id !== bank.id),
-            bank,
-          ],
-          banksVersion: state.banksVersion + 1,
-        })),
+/** 仅供测试：注入假仓储并重置内存状态。 */
+export function attachRepositoryForTest(repo: Repository | null): void {
+  repository = repo
+  setRepositoryForTest(repo)
+}
 
-      removeBank: (bankId) =>
-        set((state) => ({
-          banks: state.banks.filter((item) => item.id !== bankId),
-          banksVersion: state.banksVersion + 1,
-        })),
-
-      addPaper: (paper) =>
-        set((state) => ({
-          papers: [paper, ...state.papers.filter((item) => item.id !== paper.id)].slice(0, 20),
-        })),
-
-      removePaper: (paperId) =>
-        set((state) => ({ papers: state.papers.filter((item) => item.id !== paperId) })),
-
-      resetProgress: () =>
-        set({
-          favorites: [],
-          wrongBook: {},
-          history: [],
-          daily: {},
-          lastCollectionId: null,
-        }),
-
-      restoreBackup: (data) =>
-        set((state) => ({
-          // 设置合并而非覆盖，保留用户当前的主题等偏好之外，
-          // 备份中的设置优先（用户显式恢复的意图）。
-          settings: { ...state.settings, ...data.settings },
-          favorites: data.favorites,
-          wrongBook: data.wrongBook,
-          history: data.history,
-          daily: data.daily,
-          banks: data.banks,
-          // banksVersion 递增以触发题库视图缓存失效。
-          banksVersion: state.banksVersion + 1,
-          papers: data.papers,
-          lastCollectionId: null,
-        })),
-    }),
-    {
-      name: 'tiyu-store-v1',
-      version: 3,
-      storage: createJSONStorage(() => resilientStorage),
-      migrate: (persisted, version) => {
-        const fallback = {
-          settings: initialSettings,
-          favorites: [] as string[],
-          wrongBook: {} as AppState['wrongBook'],
-          history: [] as HistoryEntry[],
-          daily: {} as AppState['daily'],
-          lastCollectionId: null as string | null,
-          banks: [] as ImportedBank[],
-          banksVersion: 0,
-          papers: [] as PaperRecord[],
-        }
-        if (version < 1 || typeof persisted !== 'object' || persisted === null) {
-          return fallback
-        }
-        const data = persisted as Partial<AppState> & { settings?: Partial<AppSettings> }
-        return {
-          ...fallback,
-          settings: { ...initialSettings, ...(data.settings ?? {}) },
-          favorites: data.favorites ?? fallback.favorites,
-          wrongBook: data.wrongBook ?? fallback.wrongBook,
-          history: data.history ?? fallback.history,
-          daily: data.daily ?? fallback.daily,
-          lastCollectionId: data.lastCollectionId ?? null,
-          banks: data.banks ?? fallback.banks,
-          banksVersion: data.banksVersion ?? 0,
-          papers: data.papers ?? fallback.papers,
-        }
-      },
-      partialize: (state) => ({
-        settings: state.settings,
-        favorites: state.favorites,
-        wrongBook: state.wrongBook,
-        history: state.history,
-        daily: state.daily,
-        lastCollectionId: state.lastCollectionId,
-        banks: state.banks,
-        banksVersion: state.banksVersion,
-        papers: state.papers,
-      }),
-    },
-  ),
-)
+export function resetStoreForTest(): void {
+  repository = null
+  setRepositoryForTest(null)
+  useAppStore.setState({ ...emptySnapshot(), banksVersion: 0, hydration: 'idle' })
+}

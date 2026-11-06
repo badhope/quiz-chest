@@ -63,8 +63,8 @@ git push gitcode-badhope main --tags
 | 新功能：新增策略、新增导出格式、新页面 | minor | 1.1.0 |
 | 修复：缺陷修正、文案与样式调整 | patch | 1.0.1 |
 
-题库包格式（`tiyu-bank`）与本地存储结构（`tiyu-store-v1`）都有独立版本号，
-它们的破坏性变更同样要求应用升 major。
+题库包格式（`tiyu-bank`）与数据库 schema（桌面端 `quizchest.db` 的 `meta.schema_version`，
+Web 端 IndexedDB 的 `quizchest` 库版本）都有独立版本号，它们的破坏性变更同样要求应用升 major。
 
 ## 五、不可变标识
 
@@ -72,7 +72,9 @@ git push gitcode-badhope main --tags
 
 - Android `applicationId` / `namespace`：`com.tiyu.questionbank`
 - Tauri `identifier`：`com.tiyu.questionbank`
-- 本地存储键：`tiyu-store-v1`
+- 数据库文件名：`quizchest.db`（位于应用数据目录下，由 `identifier` 决定所在目录）
+- Web 端 IndexedDB 库名：`quizchest`
+- 旧版迁移键：`tiyu-store-v1`（仅用于一次性迁移旧数据，不再写入）
 - 题库包标识：`format: "tiyu-bank"`、扩展名 `.tiyu.json`
 
 品牌名（`题匣` / `QuizChest`）属于展示层，可以自由调整；上面这些标识不属于展示层。

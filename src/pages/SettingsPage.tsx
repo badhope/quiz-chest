@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAppStore } from '../store/useAppStore'
+import { useDataLayer } from '../hooks/useDataLayer'
 import { collections } from '../data/taxonomy'
 import { getQuestion, totalQuestions } from '../data'
 import { collectionTitleOf } from '../lib/search'
@@ -29,6 +30,8 @@ export function SettingsPage() {
   const banks = useAppStore((state) => state.banks)
   const papers = useAppStore((state) => state.papers)
   const restoreBackup = useAppStore((state) => state.restoreBackup)
+  const persistenceError = useAppStore((state) => state.persistenceError)
+  const health = useDataLayer()
 
   const backupInputRef = useRef<HTMLInputElement>(null)
   const [backupMessage, setBackupMessage] = useState('')
@@ -249,6 +252,24 @@ export function SettingsPage() {
             >
               <Download /> 错题
             </button>
+          </div>
+        </div>
+        <div className="settings-row">
+          <div>
+            <strong>本地数据库</strong>
+            <p>
+              {health.degraded
+                ? health.message
+                : `数据存放在${health.location}，关闭应用后仍保留，全程不经过网络。`}
+            </p>
+            {persistenceError ? (
+              <p className="settings-inline-note" role="alert">
+                最近一次保存失败：{persistenceError}
+              </p>
+            ) : null}
+          </div>
+          <div className="settings-row-actions">
+            <span className="mono settings-driver">{health.driver}</span>
           </div>
         </div>
         <div className="settings-row">

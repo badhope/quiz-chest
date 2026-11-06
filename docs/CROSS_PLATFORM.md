@@ -103,7 +103,7 @@ Windows 推荐在 Git Bash 中执行 `scripts/build-desktop.cmd`：脚本会自�
 桌面端注意事项：
 
 1. 原生壳构建时执行 `pnpm build:native`（Vite 的 `native` 模式，见 `src/App.tsx`），改用 `HashRouter` 并关闭 PWA，避免本地静态服务器缺少 SPA 回退导致深层路由 404。Web 部署保持默认的 `BrowserRouter`。
-2. 本地数据存于 WebView 的 localStorage，卸载应用即丢失。需要持久化到文件时，接 Tauri 的 `@tauri-apps/plugin-store`，把 `useAppStore` 的 `persist` storage 换成插件实现。
+2. 本地数据存于设备上的 SQLite 数据库文件（`src-tauri/src/db.rs`，Rust `rusqlite` + bundled SQLite），路径为系统应用数据目录下的 `com.tiyu.questionbank/quizchest.db`。卸载是否保留该目录由系统与用户决定，长期留档仍应使用设置页的完整备份。
 3. 想加系统托盘、开机启动、自动更新，均在 `src-tauri` 内配置，不影响前端代码。
 
 ## 四、Android（Capacitor 8）
@@ -193,18 +193,29 @@ npx cap open ios
 
 需要 macOS + Xcode 才能编译，代码与安卓完全共用。
 
-## 六、数据与后端演进
+## 六、数据层与后端演进
 
-当前是「本地优先」架构：
+当前架构是「设备内数据库 + 本地优先」，不是纯静态前端：
 
-- 题库：静态 TypeScript 数据（`src/data/`），构建期打包，离线可用。
-- 学习数据：`localStorage`（zustand persist，键名 `tiyu-store-v1`，含版本迁移）。
+- 题库内容：静态 TypeScript 数据（`src/data/`），构建期打包，离线可用。
+- 学习数据：设备内数据库，统一经 `src/services/repository.ts` 的 `Repository` 接口读写。
 
-后续接后端时的最小改动路径：
+| 运行形态 | 驱动 | 实现 |
+| --- | --- | --- |
+| 桌面（Tauri 2） | `sqlite` | `src-tauri/src/db.rs`，17 个 `invoke` 命令，表 `banks/questions/favorites/wrong_book/history/daily/papers/settings/meta` |
+| Web / PWA | `indexeddb` | `src/services/indexedDbRepository.ts`，对象仓库与 SQLite 表一一对应 |
+| Android（Capacitor） | `indexeddb` | 与 Web 同一实现；WebView 内的 IndexedDB 是持久化数据库 |
+| 测试 / 极端降级 | `memory` | `src/services/dataLayer.ts`，仅本次会话 |
 
-1. 新增 `src/services/` 层，封装题库拉取、作答上报、错题同步接口，组件不直接 fetch。
-2. `src/data/index.ts` 的同步导出改为异步加载 + 缓存，页面增加 loading / error 态（现有组件已支持空态）。
-3. 登录后把 `wrongBook` / `history` / `daily` 改为服务端数据 + 本地缓存，`useAppStore` 的 persist 仅保留设置项。
+启动流程：`src/Root.tsx` 先 `hydrate()` 从数据库加载，成功后才渲染路由；失败给出重试出口。
+写操作先更新内存让界面立即响应，再异步落库；失败写入 `persistenceError` 并在设置页显示。
+旧版 `localStorage`（`tiyu-store-v1`）在数据库为空时自动迁移并删除旧键。
+
+后续若要接真正的服务端（多端同步、教师端批量导入）：
+
+1. 在 `Repository` 之外加一层同步服务，组件与 store 仍只依赖现有接口。
+2. 桌面端已有的 `db_*` 命令可复用为本地缓存；冲突解决放在同步层，不改页面。
+3. 服务端接入后 `useAppStore` 无需回退到 persist，内存态与数据库的职责边界已经切开。
 
 ## 七、质量门禁
 

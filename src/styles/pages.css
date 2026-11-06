@@ -2822,6 +2822,36 @@
   color: var(--ink-muted);
 }
 
+.boot-screen {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 100vh;
+  padding: 32px;
+  text-align: center;
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.boot-screen h1 {
+  margin: 0;
+  font-size: 28px;
+}
+
+.boot-screen p {
+  margin: 0;
+  max-width: 420px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--ink-muted);
+}
+
+.boot-screen .button {
+  margin-top: 8px;
+}
+
 /* ===== 导入与我的题库 ===== */
 
 .import-page {
@@ -3460,4 +3490,14 @@
   margin-top: 6px;
   font-size: 12.5px;
   color: var(--accent);
+}
+
+.settings-driver {
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
 }
