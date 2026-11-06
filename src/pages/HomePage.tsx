@@ -50,7 +50,7 @@ const paths = [
     to: '/strategy/daily',
     kicker: '路径三',
     title: '不知道练什么',
-    copy: '交给系统：按薄弱项与遗忘曲线自动配题。',
+    copy: '交给系统：按薄弱领域加权，正确率越低分到的题越多。',
     detail: '4 种练习策略',
     icon: Sparkles,
     tone: 'auto',

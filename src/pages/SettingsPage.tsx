@@ -82,7 +82,7 @@ export function SettingsPage() {
       <header className="page-head">
         <span className="eyebrow">设置</span>
         <h1 className="page-title serif">按你的习惯调整</h1>
-        <p className="page-sub">所有设置保存在本机浏览器，不涉及账号与云端同步。</p>
+        <p className="page-sub">所有设置保存在本机数据库，不涉及账号与云端同步。</p>
       </header>
 
       <section className="settings-group">
@@ -277,7 +277,7 @@ export function SettingsPage() {
             <strong>完整备份与恢复</strong>
             <p>
               导出一个 JSON 备份，包含全部题库、错题、收藏、记录、组卷历史与设置。
-              换设备或清理浏览器数据前先导出，可在任意设备恢复。
+              换设备、清理浏览器数据或卸载应用前先导出，可在任意设备恢复。
             </p>
             {backupMessage ? (
               <p className="settings-inline-note" role="status">

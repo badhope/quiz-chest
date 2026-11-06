@@ -10,6 +10,35 @@
 
 （无）
 
+## [1.3.0] - 2026-11-06
+
+### Changed
+
+- **存储层从 localStorage 换成设备内数据库。** 桌面端（Tauri）改用 Rust
+  `rusqlite` 直连 SQLite，数据库文件位于系统应用数据目录的
+  `com.tiyu.questionbank/quizchest.db`；Web / PWA / Android 改用 IndexedDB。
+  三端共用 `src/services/repository.ts` 的 `Repository` 接口，页面代码不感知引擎
+- 应用启动改为先 `hydrate()` 加载数据库再渲染路由，加载失败给出重试出口而非白屏
+- 写操作先更新内存再异步落库；落库失败写入 `persistenceError` 并在设置页显示，
+  不再静默丢写
+- 设置页新增「本地数据库」一栏，显示当前驱动与数据库真实路径
+
+### Added
+
+- 旧版 `localStorage` 数据（`tiyu-store-v1`）在数据库为空时一次性迁移，成功后删除旧键
+- 桌面数据层 17 个 `invoke` 命令与 2 个 Rust 测试（快照往返、删库级联）
+- IndexedDB 仓储 11 项测试，覆盖跨连接持久化、历史/组卷裁剪、整库替换与 5MB 以上容量
+- store 与数据库联动 5 项测试，覆盖 hydrate、真实落库、失败上报与错题累计
+- 导入单文件体积上限 20MB，超限直接拒绝并提示，避免大文件阻塞主线程
+- 同名题库导入时明确选择「覆盖原题库」或「新建副本」，不再靠随机 ID 静默产生副本
+- 质量门禁新增 `cargo test`；CI 安装 Rust 工具链与 Tauri 系统依赖后同样执行
+
+### Fixed
+
+- 「每日一练」文案声称按「遗忘曲线」配题，但 `buildDailyPlan` 实际只按各领域
+  正确率加权，无时间维度。文案已改为如实描述
+- 界面多处仍写「保存在本机浏览器」，与新的设备数据库不符
+
 ## [1.2.0] - 2026-11-03
 
 ### Added

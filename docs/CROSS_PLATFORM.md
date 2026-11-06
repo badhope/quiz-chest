@@ -129,7 +129,7 @@ cd android && "C:/Dev/gradle-8.14.3/gradle-8.14.3/bin/gradle" assembleDebug --no
 ```
 
 产物：`android/app/build/outputs/apk/debug/app-debug.apk`（约 4.4 MB），已复制到
-`artifacts/quizchest-<version>-debug.apk`（当前为 `quizchest-1.2.0-debug.apk`）。
+`artifacts/quizchest-<version>-debug.apk`（当前为 `quizchest-1.3.0-debug.apk`）。
 
 `app/build.gradle` 中的 `versionName` / `versionCode` 由 `scripts/sync-version.mjs`
 统一维护，`versionCode` 按 `major*1_000_000 + minor*1_000 + patch` 推导，
@@ -227,6 +227,19 @@ pnpm build         # 生产构建 + PWA 生成
 ```
 
 Web、桌面与安卓共用前端质量门禁，但 Web 验证不能替代原生端验证。桌面与安卓还需分别构建并在对应环境检查路由、WebView、系统返回键、状态栏及数据持久化等行为。
+
+### v1.3.0 验证记录
+
+| 端 | 产物 | 已核验 |
+| --- | --- | --- |
+| Windows 桌面（NSIS） | `QuizChest_1.3.0_x64-setup.exe` (2.93 MiB) | 构建成功；`tiyu-desktop.exe` 内含 `db_load` / `db_replace_all` 命令与 `schema_version` 标记，证明数据层已打进二进制 |
+| Windows 桌面（MSI） | `QuizChest_1.3.0_x64_en-US.msi` (4.99 MiB) | 构建成功，未单独安装验证 |
+| Android（debug） | `quizchest-1.3.0-debug.apk` (4.4 MB) | `package=com.tiyu.questionbank`、`versionName=1.3.0`、`versionCode=1003000`；APK 内 `assets/public` 含 12 个条目，无 `sw.js`（native 模式已关闭 PWA） |
+
+桌面端数据层实测（1.3.0 构建）：启动后生成
+`%APPDATA%\com.tiyu.questionbank\quizchest.db`；切换深色主题后 `settings.theme=dark`
+落库；结束进程重启仍为深色；顺序练习答错一题后 `wrong_book` 记录
+`gaokao-physics-1 | wrong_count=1`；交卷后 `history` 与 `daily` 各新增一行。
 
 ### v1.2.0 验证记录
 
