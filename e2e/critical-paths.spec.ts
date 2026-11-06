@@ -207,3 +207,58 @@ test('删除题库会一并清掉它的错题与收藏', async ({ page }) => {
   await page.goto('/settings')
   await expect(page.getByText('错题').first()).toBeVisible()
 })
+
+test('组卷后可打印试卷，卷面不含答案', async ({ page }) => {
+  await importCsv(page, CSV, 'E2E 题库')
+  await page.goto('/compose')
+  await page.getByRole('button', { name: /E2E 题库/ }).click()
+  await page.getByRole('button', { name: '打印试卷' }).click()
+
+  // 卷面结构：标题、题号、选项，但默认不显示答案
+  await expect(page.getByRole('heading', { name: /E2E 题库 · 自定义卷/ })).toBeVisible()
+  await expect(page.getByText('姓名：__________')).toBeVisible()
+  await expect(page.getByText('答案：')).toHaveCount(0)
+  await expect(page.getByText('（单选题，4 个选项）').first()).toBeVisible()
+})
+
+test('打印页可切换附带答案与解析', async ({ page }) => {
+  await importCsv(page, CSV, 'E2E 题库')
+  await page.goto('/compose')
+  await page.getByRole('button', { name: /E2E 题库/ }).click()
+  await page.getByRole('button', { name: '打印试卷' }).click()
+
+  await page.getByRole('checkbox', { name: '附带答案与解析' }).check()
+  await expect(page.getByText(/答案：/).first()).toBeVisible()
+  await expect(page.getByText('一年十二个月')).toBeVisible()
+
+  await page.getByRole('checkbox', { name: '附带答案与解析' }).uncheck()
+  await expect(page.getByText(/答案：/)).toHaveCount(0)
+})
+
+test('打印时导航与工具栏被隐藏', async ({ page }) => {
+  await importCsv(page, CSV, 'E2E 题库')
+  await page.goto('/compose')
+  await page.getByRole('button', { name: /E2E 题库/ }).click()
+  await page.getByRole('button', { name: '打印试卷' }).click()
+
+  // 打印样式表里必须有隐藏导航与工具栏的规则
+  const rules = await page.evaluate(() => {
+    const found = { hidesSidebar: false, hidesToolbar: false, a4: false }
+    for (const sheet of Array.from(document.styleSheets)) {
+      let list
+      try { list = sheet.cssRules } catch { continue }
+      if (!list) continue
+      for (const rule of Array.from(list)) {
+        const text = rule.cssText ?? ''
+        if (text.includes('@media print') || (rule as CSSMediaRule).conditionText?.includes('print')) {
+          if (text.includes('.sidebar')) found.hidesSidebar = true
+          if (text.includes('.no-print')) found.hidesToolbar = true
+        }
+        if (text.includes('@page') && text.includes('A4')) found.a4 = true
+      }
+    }
+    return found
+  })
+  expect(rules.hidesSidebar).toBe(true)
+  expect(rules.hidesToolbar).toBe(true)
+})

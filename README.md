@@ -24,6 +24,7 @@ fully functional practice bank in under a second, and everything stays on your m
 | **A complete practice loop** | Single choice, multiple choice and true/false. Instant feedback in practice mode, countdown and auto-submit in exam mode. |
 | **Nothing you get wrong is lost** | Mistakes auto-collect into a wrong-book; answering correctly in review mode removes them. |
 | **Numbers that mean something** | Streaks, accuracy trend, per-domain distribution and a 7-day volume chart. |
+| **Print a real paper** | Build a custom paper, then print it: A4 layout with name and score lines, optional answer key, navigation hidden automatically. |
 | **Runs everywhere you do** | Web/PWA, Windows/macOS/Linux desktop (Tauri 2), Android (Capacitor 8). Same codebase, same data model. |
 
 ## Screenshots

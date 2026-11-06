@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { useAppStore } from '../store/useAppStore'
 import { useDataLayer } from '../hooks/useDataLayer'
 import { collections } from '../data/taxonomy'
-import { getQuestion, totalQuestions } from '../data'
+import { getQuestion, isBareContentBuild, totalQuestions } from '../data'
 import { collectionTitleOf } from '../lib/search'
 import { dateStamp, downloadCsv, historyToCsv, wrongBookToCsv } from '../lib/csvExport'
 import { APP_VERSION, versionLabel } from '../lib/version'
@@ -158,22 +158,31 @@ export function SettingsPage() {
           <h2 className="serif">题库</h2>
           <span>内容来源</span>
         </div>
-        <div className="settings-row">
-          <div>
-            <strong>显示示例题库</strong>
-            <p>
-              内置的 32 个示例题库每个只有 6-7 题，仅演示产品结构。关闭后题库总览只显示你导入的题库。
-            </p>
+        {isBareContentBuild ? (
+          <div className="settings-row">
+            <div>
+              <strong>示例题库</strong>
+              <p>当前是无内置内容构建，只包含你自己导入的题库。</p>
+            </div>
           </div>
-          <button
-            role="switch"
-            aria-checked={settings.showSampleBanks}
-            className={`switch${settings.showSampleBanks ? ' on' : ''}`}
-            onClick={() => setShowSampleBanks(!settings.showSampleBanks)}
-          >
-            <span />
-          </button>
-        </div>
+        ) : (
+          <div className="settings-row">
+            <div>
+              <strong>显示示例题库</strong>
+              <p>
+                内置的 32 个示例题库每个只有 6-7 题，仅演示产品结构。关闭后题库总览只显示你导入的题库。
+              </p>
+            </div>
+            <button
+              role="switch"
+              aria-checked={settings.showSampleBanks}
+              className={`switch${settings.showSampleBanks ? ' on' : ''}`}
+              onClick={() => setShowSampleBanks(!settings.showSampleBanks)}
+            >
+              <span />
+            </button>
+          </div>
+        )}
         <div className="settings-row">
           <div>
             <strong>导入题库</strong>

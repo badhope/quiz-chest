@@ -129,7 +129,7 @@ cd android && "C:/Dev/gradle-8.14.3/gradle-8.14.3/bin/gradle" assembleDebug --no
 ```
 
 产物：`android/app/build/outputs/apk/debug/app-debug.apk`（约 4.4 MB），已复制到
-`artifacts/quizchest-<version>-debug.apk`（当前为 `quizchest-1.3.1-debug.apk`）。
+`artifacts/quizchest-<version>-debug.apk`（当前为 `quizchest-1.4.0-debug.apk`）。
 
 `app/build.gradle` 中的 `versionName` / `versionCode` 由 `scripts/sync-version.mjs`
 统一维护，`versionCode` 按 `major*1_000_000 + minor*1_000 + patch` 推导，
@@ -193,7 +193,25 @@ npx cap open ios
 
 需要 macOS + Xcode 才能编译，代码与安卓完全共用。
 
-## 六、数据层与后端演进
+## 六、白标与裸内容构建
+
+面向企业内训、学校、出版方的分发形态。两个维度独立可组合：
+
+| 变体 | 开启方式 | 效果 |
+| --- | --- | --- |
+| 白标 | `VITE_BRAND_NAME` / `VITE_BRAND_EN` / `VITE_BRAND_MARK` / `VITE_BRAND_ACCENT` / `VITE_BRAND_FOOTER` | 替换产品名、英文名、标志字、主色与页脚文案（见 `src/lib/brand.ts`） |
+| 裸内容 | `VITE_BARE_CONTENT=1` | 内置示例题库在**构建期**被摇掉，产物里不存在任何示例题干 |
+
+```bash
+VITE_BARE_CONTENT=1 VITE_BRAND_NAME="某某内训" pnpm build
+```
+
+裸内容构建的验证方式不是看界面，而是看产物：`grep 匀速直线运动 dist/assets/*.js`
+应无匹配。实测主 bundle 从 450,935 字节降到 395,315 字节（约 −54 KB）。
+设置页在裸内容构建下不再展示「显示示例题库」开关，改为说明当前为无内置内容构建。
+分类树（领域 / 学段）保留，导入的题库仍需按它归类。
+
+## 七、数据层与后端演进
 
 当前架构是「设备内数据库 + 本地优先」，不是纯静态前端：
 
@@ -217,7 +235,7 @@ npx cap open ios
 2. 桌面端已有的 `db_*` 命令可复用为本地缓存；冲突解决放在同步层，不改页面。
 3. 服务端接入后 `useAppStore` 无需回退到 persist，内存态与数据库的职责边界已经切开。
 
-## 七、质量门禁
+## 八、质量门禁
 
 ```bash
 pnpm check         # 版本 + 类型 + lint + vitest + 构建 + cargo test
@@ -229,6 +247,17 @@ pnpm test:e2e      # Playwright：真实 Chromium 驱动关键链路（约 25 �
 CI 里两步都会执行。
 
 Web、桌面与安卓共用前端质量门禁，但 Web 验证不能替代原生端验证。桌面与安卓还需分别构建并在对应环境检查路由、WebView、系统返回键、状态栏及数据持久化等行为。
+
+### v1.4.0 验证记录
+
+| 端 | 产物 | 已核验 |
+| --- | --- | --- |
+| Windows 桌面（NSIS） | `QuizChest_1.4.0_x64-setup.exe` (2.94 MiB) | 静默安装后注册表出现 `QuizChest 1.4.0`；从安装目录启动建出 9 张表；静默卸载后安装目录与注册表项清零，用户数据目录保留 |
+| Windows 桌面（MSI） | `QuizChest_1.4.0_x64_en-US.msi` (5.00 MiB) | 构建成功，未单独安装验证 |
+| Android（debug） | `quizchest-1.4.0-debug.apk` (4.4 MB) | `versionName=1.4.0`、`versionCode=1004000`；`verify-apk.mjs` 通过（453 条目、4 个引用资源全部存在、无 `sw.js`）；解包后由 WebView 加载真实资源，hash 路由与 IndexedDB 均正常 |
+
+APK 资源完整性检查已成为构建步骤：`pnpm build:apk` 会在同步后自动跑
+`scripts/verify-apk.mjs`，缺少 JS/CSS 或混入 PWA 产物都会直接失败。
 
 ### v1.3.1 验证记录
 
