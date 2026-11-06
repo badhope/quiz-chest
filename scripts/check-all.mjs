@@ -15,6 +15,8 @@ const steps = [
   ['lint', 'npx', ['eslint', '.']],
   ['test', 'npx', ['vitest', 'run']],
   ['build', 'npm', ['run', 'build']],
+  // E2E 显式排除在默认门禁外：它要起 dev server 并驱动真实浏览器，
+  // 在 CI 之外会拖慢每次提交。用 `pnpm test:e2e` 单独跑。
 ]
 
 const rustManifest = join('src-tauri', 'Cargo.toml')

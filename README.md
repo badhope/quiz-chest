@@ -141,13 +141,21 @@ Design decisions worth knowing:
 ## Quality gates
 
 ```bash
-pnpm check
+pnpm check        # version → typecheck → lint → unit tests → build → cargo test
+pnpm test:e2e     # Playwright, real browser, critical paths
 ```
 
-Runs, in order: version consistency → TypeScript → ESLint → Vitest → production build.
-The suite covers question-bank integrity, grading, session summaries, strategies,
+`pnpm check` covers question-bank integrity, grading, session summaries, strategies,
 import/export round-trips, CSV export, both data-layer drivers, store-to-database
-persistence and the practice component.
+persistence, dialog focus management and the practice component. It also runs
+`cargo test` for the Rust data layer (skipped with an explicit notice if cargo is
+absent).
+
+`pnpm test:e2e` drives a real Chromium against a dev server and proves the paths unit
+tests cannot: imported banks survive a reload from IndexedDB, wrong answers reach the
+wrong book while correct ones do not, submitting a session records history, and a
+backup survives reset-and-restore. Kept out of `pnpm check` because it starts a server
+and takes ~25 s; CI runs both.
 
 ## Project management
 

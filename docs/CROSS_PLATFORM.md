@@ -220,11 +220,13 @@ npx cap open ios
 ## 七、质量门禁
 
 ```bash
-pnpm typecheck     # tsc -b
-pnpm lint          # eslint .
-pnpm test          # vitest run（题库完整性 + 判分 + 统计 + 搜索）
-pnpm build         # 生产构建 + PWA 生成
+pnpm check         # 版本 + 类型 + lint + vitest + 构建 + cargo test
+pnpm test:e2e      # Playwright：真实 Chromium 驱动关键链路（约 25 秒）
 ```
+
+`cargo test` 覆盖 `src-tauri/src/db.rs` 的 SQL 与迁移路径；无 cargo 的环境会打印
+跳过原因，不会假装通过。E2E 需要 dev server 与浏览器，因此独立成一条命令，
+CI 里两步都会执行。
 
 Web、桌面与安卓共用前端质量门禁，但 Web 验证不能替代原生端验证。桌面与安卓还需分别构建并在对应环境检查路由、WebView、系统返回键、状态栏及数据持久化等行为。
 

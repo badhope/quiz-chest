@@ -127,11 +127,17 @@ src/
 ## 质量门禁
 
 ```bash
-pnpm check
+pnpm check        # 版本 → 类型 → lint → 单测 → 构建 → cargo test
+pnpm test:e2e     # Playwright，真实浏览器，关键链路
 ```
 
-依次执行：版本一致性 → TypeScript → ESLint → Vitest → 生产构建。测试覆盖题库完整性、
-判分、会话统计、策略配题、导入导出往返、CSV 导出、存储降级与练习组件行为。
+`pnpm check` 覆盖题库完整性、判分、会话统计、策略配题、导入导出往返、CSV 导出、
+两个数据层驱动、store 落库、对话框焦点管理与练习组件行为；末尾还会跑
+`cargo test` 验证 Rust 数据层（无 cargo 的环境会明确跳过并打印原因）。
+
+`pnpm test:e2e` 用真实 Chromium 驱动 dev server，验证单测覆盖不到的链路：
+导入的题库刷新后仍从 IndexedDB 读得到、答错进错题本而答对不进、交卷生成记录、
+备份在重置后能完整恢复。它要起服务且约 25 秒，因此不放进 `pnpm check`，CI 两步都跑。
 
 ## 项目管理
 

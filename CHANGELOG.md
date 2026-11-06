@@ -8,7 +8,30 @@
 
 ## [Unreleased]
 
-（无）
+### Added
+
+- 模态对话框的焦点陷阱 `src/hooks/useDialogFocus.ts`：打开时焦点移入、Tab/Shift+Tab
+  在框内循环、Esc 关闭、关闭后焦点还原。接入搜索框、交卷确认框与通用 `Modal`
+- 该 hook 的 6 项 jsdom 测试，覆盖循环、外逃拉回、Esc 与焦点还原
+- Playwright E2E（`e2e/critical-paths.spec.ts`，7 条）：导入落库并跨刷新保留、
+  答错进错题本而答对不进、交卷生成记录、收藏同步、备份导出→重置→恢复、
+  搜索框 Esc 关闭、Tab 不逃出模态框。`pnpm test:e2e` 单独运行，CI 已接入
+- 数据库迁移测试 3 项：全新库达到当前版本、已存在的 v1 库重复迁移不清空数据、
+  未来版本的库被明确拒绝而不是降级
+
+### Changed
+
+- `migrate()` 改为逐步升级 + 每步独立事务，并新增「库版本高于应用」的显式报错。
+  之前用 `IF NOT EXISTS` 一并建表，无法表达未来的增量迁移，也无法阻止老版本
+  打开新库后静默写坏数据
+
+### Fixed
+
+- 搜索框页脚写着「Esc 关闭」，但代码只在 AppShell 监听 Escape，组件自身没有处理；
+  现已由焦点陷阱统一接管
+- 焦点陷阱初版用 `offsetParent !== null` 判断可见性，在 jsdom 里恒为 null 导致
+  所有元素被滤掉、陷阱完全失效（测试暴露的真实缺陷），改用 `checkVisibility()`
+  并保留不依赖布局的回退判断
 
 ## [1.3.0] - 2026-11-06
 

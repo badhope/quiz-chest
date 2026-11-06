@@ -148,9 +148,60 @@ pub fn open(app: &AppHandle) -> Result<Connection, String> {
 }
 
 fn migrate(connection: &mut Connection) -> Result<(), String> {
+  // 版本表必须先于一切存在：全新库里连 meta 都没有，直接查会报 no such table。
   connection
-    .execute_batch(
-      r#"
+    .execute_batch("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);")
+    .map_err(|error| format!("创建版本表失败: {error}"))?;
+
+  let current: i64 = connection
+    .query_row("SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'schema_version'", [], |row| {
+      row.get(0)
+    })
+    .optional()
+    .map_err(|error| format!("读取 schema 版本失败: {error}"))?
+    .unwrap_or(0);
+
+  if current > SCHEMA_VERSION {
+    // 库是新版应用写的，当前版本不认识它的结构。宁可拒绝启动也不能用旧 SQL
+    // 往里写——那会造成静默的数据损坏，而且用户无法察觉。
+    return Err(format!(
+      "数据库版本 {current} 高于本应用支持的 {SCHEMA_VERSION}，请升级应用后重试"
+    ));
+  }
+
+  if current == SCHEMA_VERSION {
+    return Ok(());
+  }
+
+  // 逐步升级：每一步只做「从 N 到 N+1」的增量，并且都在同一个事务里。
+  // 这样任何一个中间步骤失败都会整体回滚，不会留下半升级的库。
+  // 新增字段时追加一个 step，不要改已有 step 的内容——那会让老库的升级路径静默错位。
+  let mut version = current;
+  while version < SCHEMA_VERSION {
+    let step = version + 1;
+    let tx = connection
+      .transaction()
+      .map_err(|error| format!("开启迁移事务失败: {error}"))?;
+    match step {
+      1 => schema_v1(&tx)?,
+      other => return Err(format!("缺少 schema v{other} 的迁移步骤")),
+    }
+    tx.execute(
+      "INSERT INTO meta(key, value) VALUES('schema_version', ?1)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      params![step.to_string()],
+    )
+    .map_err(|error| format!("写入 schema 版本失败: {error}"))?;
+    tx.commit().map_err(|error| format!("提交迁移失败: {error}"))?;
+    version = step;
+  }
+  Ok(())
+}
+
+/// v1：初始表结构。只用 `IF NOT EXISTS`，因此对空库与已存在的 v1 库都安全。
+fn schema_v1(tx: &Transaction) -> Result<(), String> {
+  tx.execute_batch(
+    r#"
       CREATE TABLE IF NOT EXISTS meta (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
@@ -228,22 +279,8 @@ fn migrate(connection: &mut Connection) -> Result<(), String> {
         created_at INTEGER NOT NULL
       );
       "#,
-    )
-    .map_err(|error| format!("建表失败: {error}"))?;
-  let current: Option<i64> = connection
-    .query_row("SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'schema_version'", [], |row| row.get(0))
-    .optional()
-    .map_err(|error| format!("读取 schema 版本失败: {error}"))?;
-  if current.unwrap_or(0) < SCHEMA_VERSION {
-    connection
-      .execute(
-        "INSERT INTO meta(key, value) VALUES('schema_version', ?1)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        params![SCHEMA_VERSION.to_string()],
-      )
-      .map_err(|error| format!("写入 schema 版本失败: {error}"))?;
-  }
-  Ok(())
+  )
+  .map_err(|error| format!("建表失败: {error}"))
 }
 
 fn setting(connection: &Connection, key: &str) -> Result<Option<String>, String> {
@@ -988,5 +1025,95 @@ mod tests {
       .query_row("SELECT COUNT(*) FROM questions", [], |row| row.get(0))
       .unwrap();
     assert_eq!(remaining, 0);
+  }
+
+  fn version_of(connection: &Connection) -> i64 {
+    connection
+      .query_row("SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'schema_version'", [], |row| {
+        row.get(0)
+      })
+      .optional()
+      .unwrap()
+      .unwrap_or(0)
+  }
+
+  #[test]
+  fn fresh_database_reaches_current_schema_version() {
+    let connection = memory();
+    assert_eq!(version_of(&connection), SCHEMA_VERSION);
+  }
+
+  #[test]
+  fn migrating_an_existing_v1_database_is_idempotent_and_keeps_data() {
+    // 模拟「用户已经在用 v1」：手工建出 v1 结构并写入数据，再跑一次 migrate。
+    // 这是升级路径的真正风险点——重复执行不能清空或重建用户数据。
+    let mut connection = Connection::open_in_memory().unwrap();
+    connection
+      .execute_batch("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);")
+      .unwrap();
+    let tx = connection.transaction().unwrap();
+    schema_v1(&tx).unwrap();
+    tx.commit().unwrap();
+    connection
+      .execute("INSERT INTO meta(key, value) VALUES('schema_version', '1')", [])
+      .unwrap();
+
+    let tx = connection.transaction().unwrap();
+    upsert_bank(
+      &tx,
+      &BankRecord {
+        id: "kept".into(),
+        title: "已有题库".into(),
+        subtitle: String::new(),
+        description: String::new(),
+        exam: String::new(),
+        icon: "book".into(),
+        accent: "#000".into(),
+        level: "入门".into(),
+        duration_min: 10,
+        tags: vec![],
+        imported_at: 1,
+        questions: vec![QuestionRecord {
+          kind: "single".into(),
+          stem: "题干".into(),
+          options: vec!["A".into()],
+          answer: vec![0],
+          explanation: String::new(),
+          difficulty: 1,
+          tags: vec![],
+        }],
+      },
+    )
+    .unwrap();
+    tx.commit().unwrap();
+
+    migrate(&mut connection).unwrap();
+    migrate(&mut connection).unwrap();
+
+    assert_eq!(version_of(&connection), SCHEMA_VERSION);
+    let banks = load_banks(&connection).unwrap();
+    assert_eq!(banks.len(), 1, "迁移不应清空已有题库");
+    assert_eq!(banks[0].id, "kept");
+    assert_eq!(banks[0].questions.len(), 1);
+  }
+
+  #[test]
+  fn unknown_future_version_is_rejected_instead_of_downgraded() {
+    // 用新版应用写过的库在老版本里打开：必须报错，不能把 schema_version 降回去，
+    // 也不能继续用旧 SQL 往里写。
+    let mut connection = Connection::open_in_memory().unwrap();
+    connection
+      .execute_batch("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);")
+      .unwrap();
+    connection
+      .execute(
+        "INSERT INTO meta(key, value) VALUES('schema_version', ?1)",
+        params![(SCHEMA_VERSION + 1).to_string()],
+      )
+      .unwrap();
+
+    let error = migrate(&mut connection).unwrap_err();
+    assert!(error.contains("高于本应用支持"), "错误信息应说明版本过高: {error}");
+    assert_eq!(version_of(&connection), SCHEMA_VERSION + 1);
   }
 }
