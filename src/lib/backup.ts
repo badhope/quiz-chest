@@ -1,11 +1,12 @@
 import type { AppSettings, DailyStat, HistoryEntry, ImportedBank, PaperRecord, WrongEntry } from '../store/useAppStore'
+import { dateStamp } from './quiz'
 
 /**
  * 全量备份包。
  *
- * 为什么需要它：这是一个本地优先应用，`localStorage` 是唯一数据源。
- * 用户清理浏览器数据、换设备或换浏览器时，仅有 CSV 导出无法恢复
- * 错题、收藏、题库与组卷历史。备份包是唯一的完整迁移路径。
+ * 为什么需要它：这是本地优先应用，数据存放在设备数据库（桌面 SQLite / Web
+ * IndexedDB），无法跨设备同步。用户换设备、卸载重装或清库前，备份包是
+ * 唯一的完整迁移路径。
  *
  * 设计约束：
  *   - 只包含数据，不包含任何凭据或环境信息
@@ -74,16 +75,11 @@ export function serializeBackup(payload: BackupPayload): string {
 }
 
 export function backupFileName(now: Date = new Date()): string {
-  const stamp = [
-    now.getFullYear(),
-    String(now.getMonth() + 1).padStart(2, '0'),
-    String(now.getDate()).padStart(2, '0'),
-  ].join('')
   const time = [
     String(now.getHours()).padStart(2, '0'),
     String(now.getMinutes()).padStart(2, '0'),
   ].join('')
-  return `quizchest-backup-${stamp}-${time}.json`
+  return `quizchest-backup-${dateStamp(now.getTime())}-${time}.json`
 }
 
 /**

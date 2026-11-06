@@ -129,7 +129,7 @@ cd android && "C:/Dev/gradle-8.14.3/gradle-8.14.3/bin/gradle" assembleDebug --no
 ```
 
 产物：`android/app/build/outputs/apk/debug/app-debug.apk`（约 4.4 MB），已复制到
-`artifacts/quizchest-<version>-debug.apk`（当前为 `quizchest-1.3.0-debug.apk`）。
+`artifacts/quizchest-<version>-debug.apk`（当前为 `quizchest-1.3.1-debug.apk`）。
 
 `app/build.gradle` 中的 `versionName` / `versionCode` 由 `scripts/sync-version.mjs`
 统一维护，`versionCode` 按 `major*1_000_000 + minor*1_000 + patch` 推导，
@@ -229,6 +229,23 @@ pnpm test:e2e      # Playwright：真实 Chromium 驱动关键链路（约 25 �
 CI 里两步都会执行。
 
 Web、桌面与安卓共用前端质量门禁，但 Web 验证不能替代原生端验证。桌面与安卓还需分别构建并在对应环境检查路由、WebView、系统返回键、状态栏及数据持久化等行为。
+
+### v1.3.1 验证记录
+
+| 端 | 产物 | 已核验 |
+| --- | --- | --- |
+| Windows 桌面（NSIS） | `QuizChest_1.3.1_x64-setup.exe` (2.93 MiB) | 构建成功；二进制内含 `db_load` / `db_rebuild` 命令与 `schema_version` 标记 |
+| Windows 桌面（MSI） | `QuizChest_1.3.1_x64_en-US.msi` (5.01 MiB) | 构建成功，未单独安装验证 |
+| Android（debug） | `quizchest-1.3.1-debug.apk` (4.4 MB) | `package=com.tiyu.questionbank`、`versionName=1.3.1`、`versionCode=1003001`；APK 内 `assets/public` 含 12 个条目，无 `sw.js` |
+
+桌面端实测（1.3.1 构建，真实进程 + 真实数据库文件）：
+
+| 场景 | 结果 |
+| --- | --- |
+| 全新启动 | 生成 `quizchest.db`，9 张表齐备，`meta.schema_version=1` |
+| 写入与跨进程保留 | 切换深色主题后 `settings.theme=dark`，结束进程重启仍为 `dark` |
+| 数据库文件损坏 | 进程不再闪退，窗口正常创建并显示「无法打开本地数据库 / 数据库文件无法读取（可能已损坏）」 |
+| 损坏后恢复 | 点「重建空库」→ 原文件改名为 `quizchest.broken-<时间戳>.db` 保留（内容原样），新库建出 9 张表，界面恢复正常 |
 
 ### v1.3.0 验证记录
 

@@ -180,3 +180,30 @@ test('Tab 不会跑出模态对话框', async ({ page }) => {
   })
   expect(inside).toBe(true)
 })
+
+test('删除题库会一并清掉它的错题与收藏', async ({ page }) => {
+  await importCsv(page, CSV, 'E2E 题库')
+  await openBank(page)
+  await page.getByRole('link', { name: /顺序练习/ }).click()
+
+  // 制造一条错题和一条收藏
+  await page.getByRole('button', { name: /^A 10$/ }).click()
+  await page.getByRole('button', { name: /确认答案/ }).click()
+  await page.getByRole('button', { name: '收藏本题' }).click()
+  await expect.poll(async () => (await readStores(page)).wrong.length).toBe(1)
+  await expect.poll(async () => (await readStores(page)).favorites.length).toBe(1)
+
+  // 回题库列表删除
+  await page.goto('/library')
+  page.on('dialog', (dialog) => dialog.accept())
+  await page.getByRole('button', { name: '删除' }).first().click()
+
+  const after = await readStores(page)
+  expect(after.banks.map((bank) => bank.title)).not.toContain('E2E 题库')
+  expect(after.wrong).toHaveLength(0)
+  expect(after.favorites).toHaveLength(0)
+
+  // 设置页的计数也必须归零，不能把孤儿行算进去
+  await page.goto('/settings')
+  await expect(page.getByText('错题').first()).toBeVisible()
+})

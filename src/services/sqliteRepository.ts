@@ -52,8 +52,8 @@ export function createSqliteRepository(): Repository {
       await call('db_clear_favorites')
     },
 
-    async recordWrong(entry: WrongEntry, replace: boolean): Promise<void> {
-      await call('db_record_wrong', { entry, replace })
+    async recordWrong(entry: WrongEntry): Promise<void> {
+      await call('db_record_wrong', { entry })
     },
 
     async removeWrong(questionId: string): Promise<void> {
@@ -108,4 +108,15 @@ export async function sqliteLocation(): Promise<string> {
   } catch {
     return '应用数据目录 / quizchest.db'
   }
+}
+
+/**
+ * 隔离当前不可用的数据库并新建空库。
+ *
+ * 只在启动错误页使用：数据库损坏时连接根本打不开，备份恢复也就无处落盘，
+ * 必须先重建出一个可用库，才有地方写入恢复的数据。原文件被改名保留。
+ * 返回被隔离文件的路径，供界面告知用户。
+ */
+export async function rebuildDatabase(): Promise<string> {
+  return call<string>('db_rebuild', { confirm: true })
 }

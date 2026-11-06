@@ -170,7 +170,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
     set((state) => ({
       wrongBook: { ...state.wrongBook, [entry.questionId]: next },
     }))
-    persist((repo) => repo.recordWrong(next, true))
+    persist((repo) => repo.recordWrong(next))
   },
   removeWrong: (questionId) => {
     set((state) => {
@@ -225,10 +225,22 @@ export const useAppStore = create<AppState>()((set, get) => ({
   },
 
   removeBank: (bankId) => {
-    set((state) => ({
-      banks: state.banks.filter((item) => item.id !== bankId),
-      banksVersion: state.banksVersion + 1,
-    }))
+    set((state) => {
+      // 题库删了，指向它的错题与收藏必须一起清，否则设置页的计数
+      // 会把数据库里已无对应的孤儿记录也算进去，越攒越多。
+      const wrongBook = { ...state.wrongBook }
+      for (const entry of Object.values(wrongBook)) {
+        if (entry.collectionId === bankId) delete wrongBook[entry.questionId]
+      }
+      const prefix = `${bankId}-`
+      const favorites = state.favorites.filter((id) => !id.startsWith(prefix))
+      return {
+        banks: state.banks.filter((item) => item.id !== bankId),
+        wrongBook,
+        favorites,
+        banksVersion: state.banksVersion + 1,
+      }
+    })
     persist((repo) => repo.deleteBank(bankId))
   },
 

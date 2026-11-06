@@ -8,7 +8,7 @@ import type {
 } from '../data/records'
 import { emptySnapshot, toDaily, toWrongBook, type Repository } from './repository'
 import { createIndexedDbRepository } from './indexedDbRepository'
-import { createSqliteRepository, sqliteLocation } from './sqliteRepository'
+import { createSqliteRepository, rebuildDatabase as rebuildSqlite, sqliteLocation } from './sqliteRepository'
 
 /**
  * 仓储入口：按运行环境选择实现。
@@ -91,14 +91,10 @@ export function createMemoryRepository(): Repository {
     async clearFavorites() {
       snapshot.favorites = []
     },
-    async recordWrong(entry: WrongEntry, replace: boolean) {
-      const existing = snapshot.wrongBook[entry.questionId]
+    async recordWrong(entry: WrongEntry) {
       snapshot.wrongBook = {
         ...snapshot.wrongBook,
-        [entry.questionId]: {
-          ...entry,
-          wrongCount: replace ? entry.wrongCount : (existing?.wrongCount ?? 0) + 1,
-        },
+        [entry.questionId]: { ...entry },
       }
     },
     async removeWrong(questionId) {
@@ -152,6 +148,19 @@ export function createMemoryRepository(): Repository {
     },
     async close() {},
   }
+}
+
+/**
+ * 隔离无法打开的数据库并新建空库（仅桌面端可用）。
+ *
+ * 返回被隔离文件的路径；Web 端没有这个概念，直接返回 null。
+ */
+export async function rebuildDatabase(): Promise<string | null> {
+  if (!isTauri()) return null
+  const quarantined = await rebuildSqlite()
+  // 旧连接已失效，清掉缓存让下一次取仓储时重新构建。
+  repository = null
+  return quarantined
 }
 
 /** 幂等：多次调用返回同一个仓储实例。 */

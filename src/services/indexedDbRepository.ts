@@ -188,20 +188,9 @@ export function createIndexedDbRepository(): Repository {
       await deleteAll(db, STORES.favorites)
     },
 
-    async recordWrong(entry: WrongEntry, replace: boolean): Promise<void> {
+    async recordWrong(entry: WrongEntry): Promise<void> {
       const db = await database()
-      const tx = db.transaction(STORES.wrong, 'readwrite')
-      const store = tx.objectStore(STORES.wrong)
-      if (replace) {
-        store.put(entry)
-      } else {
-        const existing = await requestToPromise<WrongEntry | undefined>(store.get(entry.questionId))
-        store.put({
-          ...entry,
-          wrongCount: (existing?.wrongCount ?? 0) + 1,
-        })
-      }
-      await transactionDone(tx)
+      await putAll(db, STORES.wrong, [entry])
     },
 
     async removeWrong(questionId: string): Promise<void> {
@@ -245,8 +234,22 @@ export function createIndexedDbRepository(): Repository {
 
     async deleteBank(bankId: string): Promise<void> {
       const db = await database()
-      const tx = db.transaction(STORES.banks, 'readwrite')
+      // 与 SQLite 端 db_delete_bank 保持一致：删除题库的同时清掉
+      // 指向它的错题与收藏，避免留下统计口径对不上的孤儿行。
+      const tx = db.transaction([STORES.banks, STORES.wrong, STORES.favorites], 'readwrite')
       tx.objectStore(STORES.banks).delete(bankId)
+      const wrong = tx.objectStore(STORES.wrong)
+      const wrongKeys = await requestToPromise<IDBValidKey[]>(wrong.getAllKeys())
+      for (const key of wrongKeys) {
+        const entry = (await requestToPromise(wrong.get(key))) as WrongEntry | undefined
+        if (entry?.collectionId === bankId) wrong.delete(key)
+      }
+      const favorites = tx.objectStore(STORES.favorites)
+      const prefix = `${bankId}-`
+      const favoriteKeys = await requestToPromise<IDBValidKey[]>(favorites.getAllKeys())
+      for (const key of favoriteKeys) {
+        if (String(key).startsWith(prefix)) favorites.delete(key)
+      }
       await transactionDone(tx)
     },
 

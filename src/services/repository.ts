@@ -34,7 +34,14 @@ export interface Repository {
   setLastCollection(collectionId: string | null): Promise<void>
   setFavorite(questionId: string, favorite: boolean): Promise<void>
   clearFavorites(): Promise<void>
-  recordWrong(entry: WrongEntry, replace: boolean): Promise<void>
+  /**
+   * 整条写入错题记录（调用方已算好累计次数）。
+   *
+   * 刻意不提供「在数据库里自增」的变体：本应用只有一个本地写入者，
+   * 自增放在 store 里能保证界面与数据库看到同一个数字；若两边各算一次，
+   * 失败重试或多端写入时会翻倍。
+   */
+  recordWrong(entry: WrongEntry): Promise<void>
   removeWrong(questionId: string): Promise<void>
   clearWrongBook(): Promise<void>
   addHistory(entry: HistoryEntry): Promise<void>

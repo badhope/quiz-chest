@@ -125,17 +125,17 @@ describe('IndexedDB 仓储', () => {
     expect(snapshot.favorites).toEqual(['q2'])
   })
 
-  it('错题累计次数，replace 时整体覆盖', async () => {
-    // 非 replace 路径由数据库自增，入参里的 wrongCount 不参与计算。
-    await repo.recordWrong(wrong, false)
-    await repo.recordWrong(wrong, false)
+  it('错题按整条记录写入，计数由调用方决定', async () => {
+    // 仓储层不做自增：只有一个本地写入者，计数在 store 里算一次，
+    // 这样界面与数据库看到的是同一个数字，重试也不会翻倍。
+    await repo.recordWrong(wrong)
     let snapshot = await repo.load()
     expect(snapshot.wrongBook[wrong.questionId].wrongCount).toBe(2)
 
-    // 应用内走 replace：store 已在内存算好累计值，避免双端各加一次。
-    await repo.recordWrong({ ...wrong, wrongCount: 10 }, true)
+    await repo.recordWrong({ ...wrong, wrongCount: 10, lastSelection: [0] })
     snapshot = await repo.load()
     expect(snapshot.wrongBook[wrong.questionId].wrongCount).toBe(10)
+    expect(snapshot.wrongBook[wrong.questionId].lastSelection).toEqual([0])
   })
 
   it('练习记录写入同时累加每日统计', async () => {
@@ -188,10 +188,26 @@ describe('IndexedDB 仓储', () => {
     expect(snapshot.lastCollectionId).toBe('bank-a')
   })
 
+  it('deleteBank 同时清掉该题库的错题与收藏', async () => {
+    await repo.upsertBank(bank('gone', 2))
+    await repo.upsertBank(bank('kept', 2))
+    await repo.setFavorite('gone-1', true)
+    await repo.setFavorite('kept-1', true)
+    await repo.recordWrong({ ...wrong, questionId: 'gone-1', collectionId: 'gone' })
+    await repo.recordWrong({ ...wrong, questionId: 'kept-1', collectionId: 'kept' })
+
+    await repo.deleteBank('gone')
+
+    const snapshot = await repo.load()
+    expect(snapshot.banks.map((item) => item.id)).toEqual(['kept'])
+    expect(snapshot.favorites).toEqual(['kept-1'])
+    expect(Object.keys(snapshot.wrongBook)).toEqual(['kept-1'])
+  })
+
   it('resetProgress 清空学习数据但保留题库', async () => {
     await repo.upsertBank(bank('bank-a', 2))
     await repo.setFavorite('q1', true)
-    await repo.recordWrong(wrong, false)
+    await repo.recordWrong(wrong)
     await repo.addHistory(history('h1', 1000))
     await repo.resetProgress()
     const snapshot = await repo.load()

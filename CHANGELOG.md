@@ -6,6 +6,49 @@
 版本号唯一来源是 `package.json`，由 `node scripts/sync-version.mjs set <version>`
 传播到 Tauri、Cargo 与 Android 构建清单。发布流程见 [docs/RELEASING.md](docs/RELEASING.md)。
 
+## [1.3.1] - 2026-11-07
+
+本轮为发布前的完整审计：修掉 5 个真实缺陷，全部补了会失败的回归测试。
+
+### Fixed
+
+- **数据库损坏会导致应用闪退。** `db::open()` 的失败从 `setup()` 里冒泡出去，
+  窗口根本建不起来，用户看到的是进程消失；`Root.tsx` 里那张「可以重试」的错误页
+  永远显示不出来。现在打开失败会存进状态、窗口照常创建，前端展示错误页
+- **错误页没有恢复入口。** 唯一能恢复数据的设置页在数据库打不开时进不去，
+  提示语却写着「请用备份文件恢复」，等于死路。错误页现在提供「重试 / 重建空库 /
+  从备份文件恢复」三条出口
+- **损坏的数据库无法重建。** 新增 `db_rebuild` 命令：把损坏文件改名隔离
+  （不删除，用户仍可尝试抢救），删除附属 WAL/SHM，再建一个空库
+- **删除题库留下孤儿数据。** 错题与收藏没有外键，删库时只级联了题目，
+  设置页的计数会把已无对应题目的行也算进去。SQLite 与 IndexedDB 两端都补了清理
+- **导出文件名的日期差一天。** `exporter.ts` 与 `library.ts` 用
+  `toISOString().slice(0, 10)`（UTC），东八区晚上 8 点后导出的包日期会落到第二天。
+  统一改用本地时区的 `dateKey`
+- **`lastCollectionId` 空串被当成有效值。** 存储层用 `''` 表示「无」，
+  读回来却是 `Some("")`，导致首页「接着上次」指向一个不存在的题库
+
+### Changed
+
+- `recordWrong` 去掉 `replace` 参数：自增逻辑原本在 store、SQLite、IndexedDB
+  三处各写一遍，实际只有 store 那条路径生效。现在只在 store 算一次，
+  仓储层按整条记录写入，重试也不会翻倍
+- `dateStamp` 原先在 `csvExport.ts` 与 `backup.ts` 各有一份实现，合并到 `lib/quiz.ts`
+
+### Added
+
+- 启动错误页 3 项测试（错误展示、三个出口、重试触发重新加载）
+- 删除题库清理错题与收藏的 Rust 测试 + IndexedDB 测试 + E2E
+- 损坏数据库识别与隔离重建的 Rust 测试（校验隔离文件内容原样保留）
+- 导出文件名使用本地日期的回归测试
+
+### Build
+
+- 三端产物按 1.3.1 重建：NSIS 2.93 MiB、MSI 5.01 MiB、Android APK 4.4 MB
+  （`versionCode=1003001`），`artifacts/` 下旧 1.3.0 文件已清理
+- 真机路径验证：全新启动建库、主题写入并跨进程保留、损坏库显示错误页并能
+  通过「重建空库」恢复使用
+
 ## [Unreleased]
 
 ### Added
@@ -13,9 +56,10 @@
 - 模态对话框的焦点陷阱 `src/hooks/useDialogFocus.ts`：打开时焦点移入、Tab/Shift+Tab
   在框内循环、Esc 关闭、关闭后焦点还原。接入搜索框、交卷确认框与通用 `Modal`
 - 该 hook 的 6 项 jsdom 测试，覆盖循环、外逃拉回、Esc 与焦点还原
-- Playwright E2E（`e2e/critical-paths.spec.ts`，7 条）：导入落库并跨刷新保留、
+- Playwright E2E（`e2e/critical-paths.spec.ts`）：导入落库并跨刷新保留、
   答错进错题本而答对不进、交卷生成记录、收藏同步、备份导出→重置→恢复、
-  搜索框 Esc 关闭、Tab 不逃出模态框。`pnpm test:e2e` 单独运行，CI 已接入
+  搜索框 Esc 关闭、Tab 不逃出模态框、删除题库清理关联数据。
+  `pnpm test:e2e` 单独运行，CI 已接入
 - 数据库迁移测试 3 项：全新库达到当前版本、已存在的 v1 库重复迁移不清空数据、
   未来版本的库被明确拒绝而不是降级
 

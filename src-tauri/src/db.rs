@@ -4,7 +4,11 @@ use std::path::Path;
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, State};
 
-pub struct Db(pub Mutex<Connection>);
+/// 启动时可能拿不到连接（权限、磁盘满、库被更高版本写过）。
+/// 这种失败不能用 `?` 冒泡出 `setup()`——那会让窗口根本建不起来，
+/// 用户看到的是进程闪退而不是可操作的错误页。改为把错误带进状态，
+/// 由前端在启动页展示并提供重试与恢复入口。
+pub struct Db(pub Mutex<Option<Connection>>, pub Mutex<Option<String>>);
 
 const SCHEMA_VERSION: i64 = 1;
 
@@ -132,19 +136,59 @@ where
 }
 
 pub fn open(app: &AppHandle) -> Result<Connection, String> {
+  open_at(&database_path(app)?)
+}
+
+pub fn database_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
   let dir = app
     .path()
     .app_data_dir()
     .map_err(|error| format!("无法定位应用数据目录: {error}"))?;
-  std::fs::create_dir_all(&dir).map_err(|error| format!("无法创建数据目录: {error}"))?;
-  let path = dir.join("quizchest.db");
+  Ok(dir.join("quizchest.db"))
+}
+
+pub fn open_at(path: &Path) -> Result<Connection, String> {
+  if let Some(parent) = path.parent() {
+    std::fs::create_dir_all(parent).map_err(|error| format!("无法创建数据目录: {error}"))?;
+  }
   let mut connection =
-    Connection::open(&path).map_err(|error| format!("无法打开数据库 {}: {error}", path.display()))?;
+    Connection::open(path).map_err(|error| format!("无法打开数据库 {}: {error}", path.display()))?;
+  // 先验证这个文件到底是不是可用的 SQLite 库。`Connection::open` 对任意
+  // 字节内容都会成功（它只是打开句柄），真正的失败出现在第一次读取，
+  // 所以必须显式跑一次完整性查询，才能拿到「file is not a database」。
+  connection
+    .query_row("PRAGMA schema_version", [], |row| row.get::<_, i64>(0))
+    .map_err(|error| format!("数据库文件无法读取（可能已损坏）: {error}"))?;
   connection
     .execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;")
     .map_err(|error| format!("数据库初始化失败: {error}"))?;
   migrate(&mut connection)?;
   Ok(connection)
+}
+
+/// 把无法使用的数据库文件改名隔离（不删除），再建一个空库。
+///
+/// 为什么不是直接删：用户的库可能只是被更高版本写过、或者文件被占用，
+/// 直接删会连带丢掉可能还能抢救的数据。改名后可以在备份里找到它。
+pub fn quarantine_and_recreate(path: &Path) -> Result<std::path::PathBuf, String> {
+  let stamp = std::time::SystemTime::now()
+    .duration_since(std::time::UNIX_EPOCH)
+    .map(|duration| duration.as_secs())
+    .unwrap_or(0);
+  let backup = path.with_extension(format!("broken-{stamp}.db"));
+  if path.exists() {
+    std::fs::rename(path, &backup)
+      .map_err(|error| format!("无法隔离损坏的数据库 {}: {error}", path.display()))?;
+  }
+  // WAL / SHM 是同一份库的附属文件，必须一起挪走，否则新库会读到旧日志。
+  for suffix in ["-wal", "-shm"] {
+    let sidecar = format!("{}{suffix}", path.display());
+    let sidecar = Path::new(&sidecar);
+    if sidecar.exists() {
+      let _ = std::fs::remove_file(sidecar);
+    }
+  }
+  Ok(backup)
 }
 
 fn migrate(connection: &mut Connection) -> Result<(), String> {
@@ -487,14 +531,44 @@ fn load_snapshot(connection: &Connection) -> Result<Snapshot, String> {
     wrong_book,
     history,
     daily,
-    last_collection_id: setting(connection, "lastCollectionId")?,
+    // 空串是「无」的存储形式（set_last_collection 用 '' 表示 null），读回来要还原成 None，
+    // 否则快照里会出现 Some("") 这种类型谎言。
+    last_collection_id: setting(connection, "lastCollectionId")?.filter(|value| !value.is_empty()),
     banks: load_banks(connection)?,
     papers,
   })
 }
 
-fn lock<'a>(db: &'a State<Db>) -> Result<std::sync::MutexGuard<'a, Connection>, String> {
-  db.0.lock().map_err(|_| "数据库连接已被占用".to_string())
+/// 打开成功时持有连接；失败时连接为空并带上错误信息。
+/// 用 `Deref` 包一层，让所有命令照旧按 `&Connection` 使用，不必逐个改签名。
+pub struct DbConn<'a>(std::sync::MutexGuard<'a, Option<Connection>>);
+
+impl std::ops::Deref for DbConn<'_> {
+  type Target = Connection;
+  fn deref(&self) -> &Connection {
+    // lock() 已确认 Some 才会返回 DbConn。
+    self.0.as_ref().expect("connection checked before wrapping")
+  }
+}
+
+impl std::ops::DerefMut for DbConn<'_> {
+  fn deref_mut(&mut self) -> &mut Connection {
+    self.0.as_mut().expect("connection checked before wrapping")
+  }
+}
+
+fn lock<'a>(db: &'a State<Db>) -> Result<DbConn<'a>, String> {
+  let guard = db.0.lock().map_err(|_| "数据库连接已被占用".to_string())?;
+  if guard.is_none() {
+    let detail = db
+      .1
+      .lock()
+      .ok()
+      .and_then(|message| message.clone())
+      .unwrap_or_else(|| "数据库未成功打开".to_string());
+    return Err(detail);
+  }
+  Ok(DbConn(guard))
 }
 
 fn upsert_bank(tx: &Transaction, bank: &BankRecord) -> Result<(), String> {
@@ -664,11 +738,30 @@ pub fn db_load(db: State<Db>) -> Result<Snapshot, String> {
 
 #[tauri::command]
 pub fn db_path(app: AppHandle) -> Result<String, String> {
-  let dir = app
-    .path()
-    .app_data_dir()
-    .map_err(|error| format!("无法定位应用数据目录: {error}"))?;
-  Ok(Path::new(&dir).join("quizchest.db").display().to_string())
+  Ok(database_path(&app)?.display().to_string())
+}
+
+/// 隔离当前不可用的数据库并新建空库，然后重新挂载连接。
+///
+/// 这是损坏/版本不兼容时唯一能让应用重新可用的路径：前端在启动错误页
+/// 调用它，成功后再用备份文件恢复数据。原文件被改名保留，不删除。
+#[tauri::command]
+pub fn db_rebuild(app: AppHandle, db: State<Db>, confirm: bool) -> Result<String, String> {
+  if !confirm {
+    return Err("重建数据库需要显式确认".to_string());
+  }
+  let path = database_path(&app)?;
+  let quarantined = quarantine_and_recreate(&path)?;
+  let connection = open_at(&path)?;
+  {
+    let mut slot = db.0.lock().map_err(|_| "数据库连接已被占用".to_string())?;
+    *slot = Some(connection);
+  }
+  {
+    let mut error = db.1.lock().map_err(|_| "错误状态被占用".to_string())?;
+    *error = None;
+  }
+  Ok(quarantined.display().to_string())
 }
 
 #[tauri::command]
@@ -714,48 +807,25 @@ pub fn db_clear_favorites(db: State<Db>) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn db_record_wrong(
-  db: State<Db>,
-  entry: WrongRecord,
-  replace: bool,
-) -> Result<(), String> {
+pub fn db_record_wrong(db: State<Db>, entry: WrongRecord) -> Result<(), String> {
   let connection = lock(&db)?;
-  if replace {
-    connection
-      .execute(
-        "INSERT INTO wrong_book(question_id, collection_id, wrong_count, last_wrong_at, last_selection)
-         VALUES(?1, ?2, ?3, ?4, ?5)
-         ON CONFLICT(question_id) DO UPDATE SET
-           collection_id = excluded.collection_id, wrong_count = excluded.wrong_count,
-           last_wrong_at = excluded.last_wrong_at, last_selection = excluded.last_selection",
-        params![
-          entry.question_id,
-          entry.collection_id,
-          entry.wrong_count,
-          entry.last_wrong_at,
-          json(&entry.last_selection)
-        ],
-      )
-      .map(|_| ())
-  } else {
-    connection
-      .execute(
-        "INSERT INTO wrong_book(question_id, collection_id, wrong_count, last_wrong_at, last_selection)
-         VALUES(?1, ?2, 1, ?3, ?4)
-         ON CONFLICT(question_id) DO UPDATE SET
-           wrong_count = wrong_book.wrong_count + 1,
-           last_wrong_at = excluded.last_wrong_at,
-           last_selection = excluded.last_selection",
-        params![
-          entry.question_id,
-          entry.collection_id,
-          entry.last_wrong_at,
-          json(&entry.last_selection)
-        ],
-      )
-      .map(|_| ())
-  }
-  .map_err(|error| format!("写入错题失败: {error}"))
+  connection
+    .execute(
+      "INSERT INTO wrong_book(question_id, collection_id, wrong_count, last_wrong_at, last_selection)
+       VALUES(?1, ?2, ?3, ?4, ?5)
+       ON CONFLICT(question_id) DO UPDATE SET
+         collection_id = excluded.collection_id, wrong_count = excluded.wrong_count,
+         last_wrong_at = excluded.last_wrong_at, last_selection = excluded.last_selection",
+      params![
+        entry.question_id,
+        entry.collection_id,
+        entry.wrong_count,
+        entry.last_wrong_at,
+        json(&entry.last_selection)
+      ],
+    )
+    .map(|_| ())
+    .map_err(|error| format!("写入错题失败: {error}"))
 }
 
 #[tauri::command]
@@ -818,11 +888,27 @@ pub fn db_upsert_bank(db: State<Db>, bank: BankRecord) -> Result<(), String> {
 
 #[tauri::command]
 pub fn db_delete_bank(db: State<Db>, bank_id: String) -> Result<(), String> {
-  let connection = lock(&db)?;
-  connection
-    .execute("DELETE FROM banks WHERE id = ?1", params![bank_id])
-    .map(|_| ())
-    .map_err(|error| format!("删除题库失败: {error}"))
+  let mut connection = lock(&db)?;
+  delete_bank(&mut connection, &bank_id)
+}
+
+/// 删除题库及其关联数据，抽成普通函数以便测试直接调用。
+fn delete_bank(connection: &mut Connection, bank_id: &str) -> Result<(), String> {
+  let tx = connection.transaction().map_err(|error| format!("开启事务失败: {error}"))?;
+  tx.execute("DELETE FROM banks WHERE id = ?1", params![bank_id])
+    .map_err(|error| format!("删除题库失败: {error}"))?;
+  // questions 由外键级联清理；错题与收藏没有外键，必须显式删，
+  // 否则设置页的计数会把已无对应题目的孤儿行也算进去。
+  tx.execute("DELETE FROM wrong_book WHERE collection_id = ?1", params![bank_id])
+    .map_err(|error| format!("清理错题失败: {error}"))?;
+  // 题目 ID 的构成是 `{bankId}-{序号}`，用前缀匹配而不是 LIKE，
+  // 避免题库 ID 里的字符被当成通配符。
+  tx.execute(
+    "DELETE FROM favorites WHERE substr(question_id, 1, length(?1) + 1) = ?1 || '-'",
+    params![bank_id],
+  )
+  .map_err(|error| format!("清理收藏失败: {error}"))?;
+  tx.commit().map_err(|error| format!("提交失败: {error}"))
 }
 
 #[tauri::command]
@@ -993,38 +1079,86 @@ mod tests {
   fn deleting_bank_cascades_questions() {
     let mut connection = memory();
     let tx = connection.transaction().unwrap();
-    upsert_bank(
-      &tx,
-      &BankRecord {
-        id: "b".into(),
-        title: "t".into(),
-        subtitle: String::new(),
-        description: String::new(),
-        exam: String::new(),
-        icon: "book".into(),
-        accent: "#000".into(),
-        level: "入门".into(),
-        duration_min: 10,
-        tags: vec![],
-        imported_at: 1,
-        questions: vec![QuestionRecord {
-          kind: "single".into(),
-          stem: "s".into(),
-          options: vec![],
-          answer: vec![0],
-          explanation: String::new(),
-          difficulty: 1,
-          tags: vec![],
-        }],
-      },
-    )
-    .unwrap();
+    upsert_bank(&tx, &sample_bank("b")).unwrap();
     tx.commit().unwrap();
-    connection.execute("DELETE FROM banks WHERE id = 'b'", []).unwrap();
+    delete_bank(&mut connection, "b").unwrap();
     let remaining: i64 = connection
       .query_row("SELECT COUNT(*) FROM questions", [], |row| row.get(0))
       .unwrap();
     assert_eq!(remaining, 0);
+  }
+
+  #[test]
+  fn deleting_bank_also_clears_its_wrong_entries_and_favorites() {
+    // 错题与收藏没有外键，必须显式清理。留下孤儿行会让设置页的计数
+    // 与错题本、收藏页显示的条目数对不上。
+    let mut connection = memory();
+    let tx = connection.transaction().unwrap();
+    upsert_bank(&tx, &sample_bank("gone")).unwrap();
+    upsert_bank(&tx, &sample_bank("kept")).unwrap();
+    tx.commit().unwrap();
+
+    let tx = connection.transaction().unwrap();
+    for (question_id, collection_id) in [("gone-1", "gone"), ("kept-1", "kept")] {
+      tx.execute(
+        "INSERT INTO wrong_book(question_id, collection_id, wrong_count, last_wrong_at, last_selection)
+         VALUES(?1, ?2, 1, 0, '[]')",
+        params![question_id, collection_id],
+      )
+      .unwrap();
+      tx.execute(
+        "INSERT INTO favorites(question_id, created_at) VALUES(?1, 0)",
+        params![question_id],
+      )
+      .unwrap();
+    }
+    tx.commit().unwrap();
+
+    delete_bank(&mut connection, "gone").unwrap();
+
+    let wrong: Vec<String> = {
+      let mut statement = connection.prepare("SELECT question_id FROM wrong_book").unwrap();
+      statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap()
+    };
+    let favorites: Vec<String> = {
+      let mut statement = connection.prepare("SELECT question_id FROM favorites").unwrap();
+      statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap()
+    };
+    assert_eq!(wrong, vec!["kept-1".to_string()], "只应清掉被删题库的错题");
+    assert_eq!(favorites, vec!["kept-1".to_string()], "只应清掉被删题库的收藏");
+  }
+
+  fn sample_bank(id: &str) -> BankRecord {
+    BankRecord {
+      id: id.into(),
+      title: format!("题库 {id}"),
+      subtitle: String::new(),
+      description: String::new(),
+      exam: String::new(),
+      icon: "book".into(),
+      accent: "#000".into(),
+      level: "入门".into(),
+      duration_min: 10,
+      tags: vec![],
+      imported_at: 1,
+      questions: vec![QuestionRecord {
+        kind: "single".into(),
+        stem: "s".into(),
+        options: vec![],
+        answer: vec![0],
+        explanation: String::new(),
+        difficulty: 1,
+        tags: vec![],
+      }],
+    }
   }
 
   fn version_of(connection: &Connection) -> i64 {
@@ -1115,5 +1249,35 @@ mod tests {
     let error = migrate(&mut connection).unwrap_err();
     assert!(error.contains("高于本应用支持"), "错误信息应说明版本过高: {error}");
     assert_eq!(version_of(&connection), SCHEMA_VERSION + 1);
+  }
+
+  #[test]
+  fn corrupt_database_is_reported_and_can_be_quarantined() {
+    // Connection::open 对任意字节都返回 Ok，必须主动探一次 schema 才能
+    // 发现「file is not a database」。这条测试锁住该探测行为。
+    let dir = std::env::temp_dir().join(format!(
+      "quizchest-corrupt-{}",
+      std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("quizchest.db");
+    std::fs::write(&path, b"definitely not a sqlite database").unwrap();
+
+    let error = open_at(&path).unwrap_err();
+    assert!(error.contains("无法读取") || error.contains("not a database"), "应识别为损坏: {error}");
+
+    let quarantined = quarantine_and_recreate(&path).unwrap();
+    assert!(quarantined.exists(), "原文件应被改名保留而不是删除");
+    assert_eq!(
+      std::fs::read(&quarantined).unwrap(),
+      b"definitely not a sqlite database",
+      "隔离文件的内容必须原样保留，用户还能尝试抢救"
+    );
+
+    // 隔离后同一路径应能开出全新的可用库。
+    let connection = open_at(&path).unwrap();
+    assert_eq!(version_of(&connection), SCHEMA_VERSION);
+    drop(connection);
+    let _ = std::fs::remove_dir_all(&dir);
   }
 }

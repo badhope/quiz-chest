@@ -13,13 +13,22 @@ pub fn run() {
             .build(),
         )?;
       }
-      let connection = db::open(app.handle())?;
-      app.manage(db::Db(std::sync::Mutex::new(connection)));
+      // 打开失败不能中断 setup：那会让窗口建不起来，用户看到的是闪退。
+      // 把结果存进状态，前端启动页据此展示错误并提供重试/恢复。
+      let (connection, open_error) = match db::open(app.handle()) {
+        Ok(connection) => (Some(connection), None),
+        Err(error) => (None, Some(error)),
+      };
+      app.manage(db::Db(
+        std::sync::Mutex::new(connection),
+        std::sync::Mutex::new(open_error),
+      ));
       Ok(())
     })
     .invoke_handler(tauri::generate_handler![
       db::db_load,
       db::db_path,
+      db::db_rebuild,
       db::db_save_settings,
       db::db_set_last_collection,
       db::db_set_favorite,
