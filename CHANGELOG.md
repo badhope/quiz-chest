@@ -6,6 +6,45 @@
 版本号唯一来源是 `package.json`，由 `node scripts/sync-version.mjs set <version>`
 传播到 Tauri、Cargo 与 Android 构建清单。发布流程见 [docs/RELEASING.md](docs/RELEASING.md)。
 
+## [1.5.0] - 2026-11-07
+
+### Added
+
+- **Excel(.xlsx/.xls) 直接导入。** 教师的题库大多在 Excel 里。新增独立的
+  `src/services/xlsxImport.ts`，用 SheetJS 读工作表后走与 CSV 完全相同的
+  `parseRows` 行管线——表头校验、逐题校验、重名跳过只有一份实现。
+  xlsx 包约 400KB，走动态 import 拆成独立 chunk，只有真正选了 Excel 文件才加载
+- **题库编辑器。** 导入的题库新增「编辑题库」入口（`/edit/:id`）：改题库名称、
+  所属考试、描述、每题的题型、题干、选项数量与内容、答案、解析。
+  校验复用导入器同一套规则（`buildQuestionSeed`），解析少于 4 字符、
+  答案超界、判断题选项数不对都会被拦下。刻意不提供增删与调序：
+  题目 ID 是 `{题库ID}-{序号}`，错题本按 ID 引用，增删会让记录串题。
+  保存沿用原 ID 与 `importedAt` 整库覆盖
+- **APK 运行时自动化验证。** 新增 `scripts/serve-apk-assets.mjs`（解包 APK 真实
+  资源并由本地 HTTP 服务）与 `playwright.apk.config.ts`（Pixel 5 视口），
+  4 条 E2E 跑在 APK 内容上：启动渲染、导入跨刷新持久化、答错进错题本、
+  设置页驱动标识。`pnpm test:e2e:apk` 一键运行
+- Excel 导入 7 项测试（真实字节解析、数字不被浮点化、空工作簿、行号定位）、
+  编辑流程 2 项测试、编辑器与 Excel 导入各 1 条浏览器 E2E
+
+### Changed
+
+- 导入器抽出 `parseRows` 统一行管线，`parseImportCsv` 变成「文本 → 行 → 管线」
+- E2E 的 IndexedDB 读取助手抽取到 `e2e/helpers.ts`，两套配置共用
+
+### Fixed
+
+- `serve-apk-assets.mjs` 初版踩了 `unzip "assets/public/*"` 只展开一级目录的老坑：
+  index.html 解出来了但 `assets/` 子目录缺失，SPA 回退把 JS 请求也回成 HTML，
+  页面白屏且无任何报错。改为解整个 APK 并注释说明原因
+
+### Verified
+
+- Windows 安装包：静默安装注册 `QuizChest 1.5.0` → 安装目录启动建出 9 张表 →
+  静默卸载清零（用户数据保留）
+- APK（`versionCode=1005000`）：`verify-apk` 通过；Pixel 5 视口下 4 条运行时
+  E2E 全部通过
+
 ## [1.4.0] - 2026-11-07
 
 ### Added

@@ -129,7 +129,7 @@ cd android && "C:/Dev/gradle-8.14.3/gradle-8.14.3/bin/gradle" assembleDebug --no
 ```
 
 产物：`android/app/build/outputs/apk/debug/app-debug.apk`（约 4.4 MB），已复制到
-`artifacts/quizchest-<version>-debug.apk`（当前为 `quizchest-1.4.0-debug.apk`）。
+`artifacts/quizchest-<version>-debug.apk`（当前为 `quizchest-1.5.0-debug.apk`）。
 
 `app/build.gradle` 中的 `versionName` / `versionCode` 由 `scripts/sync-version.mjs`
 统一维护，`versionCode` 按 `major*1_000_000 + minor*1_000 + patch` 推导，
@@ -247,6 +247,19 @@ pnpm test:e2e      # Playwright：真实 Chromium 驱动关键链路（约 25 �
 CI 里两步都会执行。
 
 Web、桌面与安卓共用前端质量门禁，但 Web 验证不能替代原生端验证。桌面与安卓还需分别构建并在对应环境检查路由、WebView、系统返回键、状态栏及数据持久化等行为。
+
+### v1.5.0 验证记录
+
+| 端 | 产物 | 已核验 |
+| --- | --- | --- |
+| Windows 桌面（NSIS） | `QuizChest_1.5.0_x64-setup.exe` (3.07 MiB) | 静默安装注册 `QuizChest 1.5.0`；安装目录启动建出 9 张表；静默卸载清零 |
+| Windows 桌面（MSI） | `QuizChest_1.5.0_x64_en-US.msi` (5.13 MiB) | 构建成功，未单独安装验证 |
+| Android（debug） | `quizchest-1.5.0-debug.apk` (4.6 MB) | `versionCode=1005000`；`verify-apk` 通过；Pixel 5 视口下 4 条运行时 E2E（`pnpm test:e2e:apk`）跑在 APK 真实资源上全部通过 |
+
+Android 运行时验证的原理：宿主无硬件虚拟化，模拟器不可用；改为解包 APK 内
+`assets/public/` 的真实产物，由本地 HTTP 服务按原生壳同样的方式（hash 路由）
+供出，Playwright 以 Pixel 5 视口驱动 Chromium 完成导入 → 持久化 → 答题 →
+错题本全链路。验证对象是 APK 本身，不是 dist/。
 
 ### v1.4.0 验证记录
 

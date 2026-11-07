@@ -148,7 +148,8 @@ describe('helpers', () => {
   it('detects format by extension', () => {
     expect(detectFormat('bank.json')).toBe('json')
     expect(detectFormat('bank.CSV')).toBe('csv')
-    expect(detectFormat('bank.xlsx')).toBeNull()
+    expect(detectFormat('bank.xlsx')).toBe('xlsx')
+    expect(detectFormat('题库.XLS')).toBe('xlsx')
   })
 
   it('builds stable unique ids from title', () => {

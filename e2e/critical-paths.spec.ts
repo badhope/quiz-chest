@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import { readStores as readStoresFromPage } from './helpers'
 
 /**
  * 关键路径 E2E。
@@ -30,28 +31,8 @@ async function openBank(page: Page, title = 'E2E 题库') {
   await expect(page.getByRole('heading', { name: title })).toBeVisible()
 }
 
-/** 读取 IndexedDB，确认数据真的落库而不是只留在内存。 */
-async function readStores(page: Page) {
-  return page.evaluate(async () => {
-    const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open('quizchest', 1)
-      request.onsuccess = () => resolve(request.result)
-      request.onerror = () => reject(request.error)
-    })
-    const getAll = <T,>(store: string) =>
-      new Promise<T[]>((resolve, reject) => {
-        const request = db.transaction(store, 'readonly').objectStore(store).getAll()
-        request.onsuccess = () => resolve(request.result as T[])
-        request.onerror = () => reject(request.error)
-      })
-    return {
-      banks: await getAll<{ id: string; title: string }>('banks'),
-      history: await getAll<{ id: string; accuracy: number }>('history'),
-      wrong: await getAll<{ questionId: string; wrongCount: number }>('wrongBook'),
-      favorites: await getAll<{ questionId: string }>('favorites'),
-    }
-  })
-}
+/** 读取 IndexedDB，确认数据真的落库而不是只留在内存。实现见 e2e/helpers.ts。 */
+const readStores = readStoresFromPage
 
 test('导入题库后数据写入 IndexedDB，刷新后仍在', async ({ page }) => {
   await importCsv(page, CSV, 'E2E 题库')
@@ -261,4 +242,50 @@ test('打印时导航与工具栏被隐藏', async ({ page }) => {
   })
   expect(rules.hidesSidebar).toBe(true)
   expect(rules.hidesToolbar).toBe(true)
+})
+
+test('编辑题库：改题干后保存，数据库同步且 ID 不变', async ({ page }) => {
+  await importCsv(page, CSV, 'E2E 题库')
+  await openBank(page)
+  await page.getByRole('link', { name: /编辑题库/ }).click()
+
+  const stemBox = page.getByLabel('第 1 题题干')
+  await expect(stemBox).toBeVisible()
+  const idBefore = await page.evaluate(() => location.pathname)
+  await stemBox.fill('一年有多少个月（改）')
+  // 解析过短会被导入规则拦截：解析至少 4 字符。两道题各有同名标签，取第一题的。
+  await page.locator('.edit-question').first().getByLabel('解析（至少 4 个字符）').fill('十二个月，校验与导入同一条管线')
+
+  await page.getByRole('button', { name: /保存修改/ }).click()
+  await expect(page.getByText('已保存，题库内容与编号均已更新')).toBeVisible()
+
+  const stores = await readStores(page)
+  const edited = stores.banks.find((bank) => bank.title === 'E2E 题库')
+  expect(edited?.questions[0].stem).toBe('一年有多少个月（改）')
+  // 路由没变：还在编辑页，题库 ID 稳定
+  expect(await page.evaluate(() => location.pathname)).toBe(idBefore)
+})
+
+test('Excel(.xlsx) 文件可直接导入', async ({ page }) => {
+  const XLSX = await import('xlsx')
+  const sheet = XLSX.utils.aoa_to_sheet([
+    ['title', 'stem', 'optionA', 'optionB', 'optionC', 'optionD', 'answer', 'explanation', 'type'],
+    ['Excel 上传卷', '水的化学式是什么', 'H2O', 'CO2', 'O2', 'NaCl', 'A', '水由两个氢一个氧组成', 'single'],
+  ])
+  const book = XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(book, sheet, 'Sheet1')
+  const bytes = XLSX.write(book, { type: 'buffer', bookType: 'xlsx' }) as Buffer
+
+  await page.goto('/import')
+  await page.setInputFiles('input[type="file"]', {
+    name: '题库.xlsx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer: bytes,
+  })
+  await expect(page.getByRole('heading', { name: 'Excel 上传卷' })).toBeVisible()
+  await page.getByRole('button', { name: /确认导入 1 题/ }).click()
+  await expect(page.getByRole('heading', { name: /已导入 1 题/ })).toBeVisible()
+
+  const stores = await readStores(page)
+  expect(stores.banks.map((bank) => bank.title)).toContain('Excel 上传卷')
 })

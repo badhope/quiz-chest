@@ -134,6 +134,20 @@ function normalizeQuestionRow(raw: unknown, line: number, issues: ImportIssue[])
   return seedFromRow(row, line, issues)
 }
 
+/**
+ * 校验单题行并归一化。
+ *
+ * 供两条入口共用：CSV / Excel 行管线，以及题库编辑器（编辑器把表单字段
+ * 拼成同样的 row 形状）。line 用于错误定位；编辑器传 0 即可。
+ */
+export function buildQuestionSeed(
+  row: Record<string, unknown>,
+  line: number,
+  issues: ImportIssue[],
+): ImportQuestionInput | null {
+  return seedFromRow(row, line, issues)
+}
+
 function seedFromRow(row: Record<string, unknown>, line: number, issues: ImportIssue[]): ImportQuestionInput | null {
   const stem = asString(row.stem)
   if (!stem) {
@@ -323,51 +337,78 @@ export function parseImportCsv(raw: string): ParseResult {
     return { bank: null, issues: [{ line: 1, field: 'file', message: 'CSV 至少需要表头 + 1 行数据' }], questionCount: 0 }
   }
   const headers = splitCsvLine(lines[0]).map((cell) => cell.trim())
-  const headerSet = new Set(headers.map((cell) => cell.toLowerCase()))
+  const rows = lines.slice(1).map((line) => repairUnquotedAnswer(splitCsvLine(line), headers))
+  return parseRows(headers, rows, issues)
+}
+
+/**
+ * 行数据统一入口：CSV 与 Excel 都归一化成「表头 + 字符串二维表」后走这里。
+ *
+ * 为什么抽这一层：Excel 解析和 CSV 解析的差异只在「怎么拿到单元格」，
+ * 表头校验、逐行题目校验、重名跳过这些规则必须只有一份实现，
+ * 否则两边会各自漂移（比如 Excel 能导而 CSV 不能导的题）。
+ */
+export function parseRows(
+  headers: string[],
+  rows: string[][],
+  issues: ImportIssue[] = [],
+): ParseResult {
+  const headerSet = new Set(headers.map((cell) => cell.trim().toLowerCase()))
   const missing = REQUIRED_HEADERS.filter((header) => !headerSet.has(header.toLowerCase()))
   if (missing.length > 0) {
     return {
       bank: null,
-      issues: [{ line: 1, field: 'header', message: `缺少必需列：${missing.join(', ')}` }],
+      issues: [
+        ...issues,
+        { line: 1, field: 'header', message: `缺少必需列：${missing.join(', ')}` },
+      ],
       questionCount: 0,
     }
   }
+
+  const normalizedHeaders = headers.map((header) =>
+    HEADERS.find((candidate) => candidate.toLowerCase() === header.trim().toLowerCase()),
+  )
+
   const seen = new Set<string>()
   const questions: ImportQuestionInput[] = []
-  // CSV 可选的 title 列：所有行取第一个非空值作为题库名。
-  let csvTitle = ''
-  for (let i = 1; i < lines.length; i += 1) {
-    const line = lines[i]
-    if (!line.trim()) continue
-    const cells = repairUnquotedAnswer(splitCsvLine(line), headers)
+  // title 列可选：所有行取第一个非空值作为题库名。
+  let bankTitle = ''
+  rows.forEach((cells, rowIndex) => {
     const row: Record<string, unknown> = {}
-    headers.forEach((header, index) => {
-      const key = HEADERS.find((candidate) => candidate.toLowerCase() === header.toLowerCase())
+    normalizedHeaders.forEach((key, index) => {
       if (key) row[key] = cells[index] ?? ''
     })
-    if (!csvTitle) csvTitle = asString(row.title)
-    const seed = seedFromRow(row, i + 1, issues)
-    if (!seed) continue
+    if (!bankTitle) bankTitle = asString(row.title)
+    const line = rowIndex + 2 // 表头占第 1 行
+    const seed = seedFromRow(row, line, issues)
+    if (!seed) return
     if (seen.has(seed.stem)) {
-      issues.push({ line: i + 1, field: 'stem', message: '题干重复，已跳过' })
-      continue
+      issues.push({ line, field: 'stem', message: '题干重复，已跳过' })
+      return
     }
     seen.add(seed.stem)
     questions.push(seed)
-  }
+  })
   if (questions.length === 0) {
     return { bank: null, issues, questionCount: 0 }
   }
-  const meta = normalizeMeta(csvTitle ? { title: csvTitle } : {})
+  const meta = normalizeMeta(bankTitle ? { title: bankTitle } : {})
   return { bank: { ...meta, questions }, issues, questionCount: questions.length }
 }
 
-export type ImportFormat = 'json' | 'csv'
+/** Excel 工作表（每格已转成字符串）走与 CSV 相同的行管线。 */
+export function parseImportSheet(headers: string[], rows: string[][]): ParseResult {
+  return parseRows(headers, rows)
+}
+
+export type ImportFormat = 'json' | 'csv' | 'xlsx'
 
 export function detectFormat(fileName: string): ImportFormat | null {
   const lower = fileName.toLowerCase()
   if (lower.endsWith('.json')) return 'json'
   if (lower.endsWith('.csv')) return 'csv'
+  if (lower.endsWith('.xlsx') || lower.endsWith('.xls')) return 'xlsx'
   return null
 }
 

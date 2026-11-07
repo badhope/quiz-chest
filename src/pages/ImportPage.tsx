@@ -11,6 +11,7 @@ import {
   type ParseResult,
 } from '../lib/importer'
 import { looksLikeExportPackage, parseExportPackage } from '../lib/exporter'
+import { parseWorkbookFile } from '../services/xlsxImport'
 import { Badge, EmptyState } from '../components/ui/primitives'
 import { ArrowRight, BookOpen, CircleCheck, CircleX, Library, Upload } from '../components/ui/icons'
 
@@ -83,7 +84,7 @@ export function ImportPage() {
     }
     const format = detectFormat(name)
     if (!format) {
-      setError('仅支持 .json / .csv 文件或题匣题库包（.tiyu.json）')
+      setError('仅支持 .xlsx / .csv / .json 文件或题匣题库包（.tiyu.json）')
       return
     }
     if (text.trim().length === 0) {
@@ -101,6 +102,23 @@ export function ImportPage() {
     if (!file) return
     if (file.size > MAX_IMPORT_BYTES) {
       setError(`文件过大（${formatBytes(file.size)}），单次导入上限 ${formatBytes(MAX_IMPORT_BYTES)}。请拆分后分批导入。`)
+      return
+    }
+    // Excel 与文本走不同的读取路径：xlsx 是 zip 容器，必须按 ArrayBuffer 解。
+    if (detectFormat(file.name) === 'xlsx') {
+      const reader = new FileReader()
+      reader.onload = async () => {
+        try {
+          const parsed = await parseWorkbookFile(reader.result as ArrayBuffer)
+          setRawText(`（Excel 文件：${file.name}）`)
+          setResult(parsed)
+          if (parsed.bank) setStep('review')
+        } catch (error) {
+          setError(`Excel 解析失败：${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+      reader.onerror = () => setError('读取文件失败，请重试')
+      reader.readAsArrayBuffer(file)
       return
     }
     const reader = new FileReader()
@@ -288,13 +306,13 @@ export function ImportPage() {
           }}
         >
           <Upload />
-          <strong>点击选择，或把 .json / .csv 文件拖到这里</strong>
-          <span>单次最多 2000 题，超过 2 个选项请用 JSON 格式</span>
+          <strong>点击选择，或把 .xlsx / .csv / .json 文件拖到这里</strong>
+          <span>Excel 与 CSV 用同一套列名；单次最多 2000 题，超过 6 个选项请用 JSON 格式</span>
         </div>
         <input
           ref={fileRef}
           type="file"
-          accept=".json,.csv,.tiyu.json,text/csv,application/json"
+          accept=".json,.csv,.xlsx,.xls,.tiyu.json,text/csv,application/json"
           className="visually-hidden"
           onChange={(event) => onFile(event.target.files?.[0] ?? undefined)}
         />

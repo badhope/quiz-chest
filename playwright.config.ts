@@ -9,6 +9,9 @@ import { defineConfig, devices } from '@playwright/test'
  */
 export default defineConfig({
   testDir: './e2e',
+  // apk/ 下的用例跑在 hash 路由与 Pixel 5 视口上，属于 playwright.apk.config.ts，
+  // 在这里跑必然失败（BrowserRouter 下 '/#/import' 打不开导入页）。
+  testIgnore: ['**/apk/**'],
   fullyParallel: false,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
