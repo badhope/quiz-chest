@@ -5,6 +5,7 @@ import type {
   HistoryEntry,
   ImportedBank,
   PaperRecord,
+  PendingSession,
   WrongEntry,
 } from '../data/records'
 import {
@@ -42,6 +43,12 @@ export function createSqliteRepository(): Repository {
 
     async setLastCollection(collectionId: string | null): Promise<void> {
       await call('db_set_last_collection', { collectionId })
+    },
+
+    async setPendingSession(session: PendingSession | null): Promise<void> {
+      // 未完成会话整条存进 meta 表（JSON）。不做拆表：它只有一份、
+      // 只在开始/推进/结束时整体覆盖，拆成关系表只会增加迁移负担。
+      await call('db_set_pending_session', { session })
     },
 
     async setFavorite(questionId: string, favorite: boolean): Promise<void> {

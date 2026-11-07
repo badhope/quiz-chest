@@ -15,6 +15,7 @@ export async function readStores(page: {
   favorites: { questionId: string }[]
   daily: Record<string, DailyStat>
   papers: PaperRecord[]
+  pendingSession: import('../src/data/records').PendingSession | null
   settings: DataSnapshot['settings']
 }> {
   return page.evaluate(async () => {
@@ -33,12 +34,16 @@ export async function readStores(page: {
       (record) => record.key === 'settings',
     )?.value
     const dailyList = await getAll<{ date: string; answered: number; correct: number }>('daily')
+    const pendingRecord = (await getAll<{ key: string; value: unknown }>('meta')).find(
+      (record) => record.key === 'pendingSession',
+    )
     return {
       banks: await getAll<ImportedBank>('banks'),
       history: await getAll<HistoryEntry>('history'),
       wrong: await getAll<WrongEntry>('wrongBook'),
       favorites: await getAll<{ questionId: string }>('favorites'),
       papers: await getAll<PaperRecord>('papers'),
+      pendingSession: (pendingRecord?.value ?? null) as import('../src/data/records').PendingSession | null,
       daily: Object.fromEntries(dailyList.map((entry) => [entry.date, entry])),
       settings: settings ?? {
         theme: 'light',

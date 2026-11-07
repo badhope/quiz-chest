@@ -5,6 +5,7 @@ import type {
   HistoryEntry,
   ImportedBank,
   PaperRecord,
+  PendingSession,
   WrongEntry,
 } from '../data/records'
 
@@ -32,6 +33,12 @@ export interface Repository {
   load(): Promise<DataSnapshot>
   saveSettings(settings: AppSettings): Promise<void>
   setLastCollection(collectionId: string | null): Promise<void>
+  /** 保存/清除未完成会话。传 null 表示清除（完成或放弃时调用）。 */
+  setPendingSession(session: PendingSession | null): Promise<void>
+  /**
+   * 清空学习数据（收藏/错题/记录/统计/未完成会话），保留题库与设置。
+   * 实现必须把 pendingSession 也清掉，否则「继续上次」会指向已清空的练习。
+   */
   setFavorite(questionId: string, favorite: boolean): Promise<void>
   clearFavorites(): Promise<void>
   /**
@@ -72,6 +79,7 @@ export function emptySnapshot(): DataSnapshot {
     lastCollectionId: null,
     banks: [],
     papers: [],
+    pendingSession: null,
   }
 }
 
@@ -93,6 +101,7 @@ export interface RawSnapshot {
   lastCollectionId: string | null
   banks: ImportedBank[]
   papers: PaperRecord[]
+  pendingSession: PendingSession | null
 }
 
 export function normalizeSnapshot(raw: RawSnapshot): DataSnapshot {
@@ -105,6 +114,7 @@ export function normalizeSnapshot(raw: RawSnapshot): DataSnapshot {
     lastCollectionId: raw.lastCollectionId ?? null,
     banks: raw.banks ?? [],
     papers: raw.papers ?? [],
+    pendingSession: raw.pendingSession ?? null,
   }
 }
 
@@ -118,5 +128,6 @@ export function snapshotToRaw(snapshot: DataSnapshot): RawSnapshot {
     lastCollectionId: snapshot.lastCollectionId,
     banks: snapshot.banks,
     papers: snapshot.papers,
+    pendingSession: snapshot.pendingSession,
   }
 }

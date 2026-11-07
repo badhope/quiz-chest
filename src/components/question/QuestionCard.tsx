@@ -62,6 +62,11 @@ export function QuestionCard({
       </div>
 
       <h1 className="question-stem">{question.stem}</h1>
+      {question.image ? (
+        <figure className="question-figure">
+          <img src={question.image} alt="题干配图" loading="lazy" />
+        </figure>
+      ) : null}
       <p className="question-hint">
         {question.type === 'multiple' ? '多选题：选出全部正确选项' : '请选择一个答案'}
         <span className="keyboard-hint">
@@ -93,7 +98,17 @@ export function QuestionCard({
               disabled={isChecked && mode !== 'exam'}
             >
               <span className="option-letter mono">{LETTERS[optionIndex]}</span>
-              <span className="option-text">{option}</span>
+              <span className="option-text">
+                {option}
+                {question.optionImages?.[optionIndex] ? (
+                  <img
+                    className="option-image"
+                    src={question.optionImages[optionIndex]}
+                    alt={`选项 ${LETTERS[optionIndex]} 配图`}
+                    loading="lazy"
+                  />
+                ) : null}
+              </span>
               {isChecked && correctOption ? <CircleCheck className="option-mark" /> : null}
               {isChecked && picked && !correctOption ? <CircleX className="option-mark" /> : null}
             </button>

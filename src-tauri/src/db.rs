@@ -10,7 +10,7 @@ use tauri::{AppHandle, Manager, State};
 /// 由前端在启动页展示并提供重试与恢复入口。
 pub struct Db(pub Mutex<Option<Connection>>, pub Mutex<Option<String>>);
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -43,6 +43,12 @@ pub struct QuestionRecord {
   pub explanation: String,
   pub difficulty: i64,
   pub tags: Vec<String>,
+  /// 题干配图（URL 或 data URI）。老数据没有这一列时读成 None。
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub image: Option<String>,
+  /// 选项配图，与 options 对齐；空数组表示全是文字选项。
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub option_images: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -122,6 +128,9 @@ pub struct Snapshot {
   pub last_collection_id: Option<String>,
   pub banks: Vec<BankRecord>,
   pub papers: Vec<PaperRecord>,
+  /// 未完成会话：保持原样透传（前端定义的 JSON），Rust 侧不解释其结构。
+  /// 用 serde_json::Value 而不是具体结构体，避免每次前端加字段都要改 Rust。
+  pub pending_session: Option<serde_json::Value>,
 }
 
 fn json<T: Serialize>(value: &T) -> String {
@@ -228,6 +237,7 @@ fn migrate(connection: &mut Connection) -> Result<(), String> {
       .map_err(|error| format!("开启迁移事务失败: {error}"))?;
     match step {
       1 => schema_v1(&tx)?,
+      2 => schema_v2(&tx)?,
       other => return Err(format!("缺少 schema v{other} 的迁移步骤")),
     }
     tx.execute(
@@ -327,6 +337,38 @@ fn schema_v1(tx: &Transaction) -> Result<(), String> {
   .map_err(|error| format!("建表失败: {error}"))
 }
 
+/// v2：题目支持配图。
+///
+/// 用 ALTER TABLE 加列而不是重建表：老库里的题库、错题、记录都不能丢。
+/// SQLite 的 ADD COLUMN 对已有行填默认值，因此老数据天然满足新结构。
+fn schema_v2(tx: &Transaction) -> Result<(), String> {
+  // 两列都可能已存在（例如中断后重跑），用 pragma 判断后再加。
+  let has_column = |name: &str| -> Result<bool, String> {
+    let mut statement = tx
+      .prepare("PRAGMA table_info(questions)")
+      .map_err(|error| format!("读取表结构失败: {error}"))?;
+    let rows = statement
+      .query_map([], |row| row.get::<_, String>(1))
+      .map_err(|error| format!("读取列名失败: {error}"))?;
+    for column in rows {
+      if column.map_err(|error| format!("读取列名失败: {error}"))? == name {
+        return Ok(true);
+      }
+    }
+    Ok(false)
+  };
+
+  if !has_column("image")? {
+    tx.execute("ALTER TABLE questions ADD COLUMN image TEXT", [])
+      .map_err(|error| format!("添加 image 列失败: {error}"))?;
+  }
+  if !has_column("option_images")? {
+    tx.execute("ALTER TABLE questions ADD COLUMN option_images TEXT NOT NULL DEFAULT '[]'", [])
+      .map_err(|error| format!("添加 option_images 列失败: {error}"))?;
+  }
+  Ok(())
+}
+
 fn setting(connection: &Connection, key: &str) -> Result<Option<String>, String> {
   connection
     .query_row("SELECT value FROM settings WHERE key = ?1", params![key], |row| row.get(0))
@@ -392,7 +434,7 @@ fn load_banks(connection: &Connection) -> Result<Vec<BankRecord>, String> {
   }
   let mut statement = connection
     .prepare(
-      "SELECT type, stem, options, answer, explanation, difficulty, tags
+      "SELECT type, stem, options, answer, explanation, difficulty, tags, image, option_images
        FROM questions WHERE bank_id = ?1 ORDER BY ordinal ASC",
     )
     .map_err(|error| format!("读取题目失败: {error}"))?;
@@ -407,6 +449,8 @@ fn load_banks(connection: &Connection) -> Result<Vec<BankRecord>, String> {
           explanation: row.get(4)?,
           difficulty: row.get(5)?,
           tags: from_json(row.get(6)?),
+          image: row.get(7)?,
+          option_images: from_json(row.get::<_, String>(8)?),
         })
       })
       .map_err(|error| format!("读取题目失败: {error}"))?;
@@ -536,6 +580,9 @@ fn load_snapshot(connection: &Connection) -> Result<Snapshot, String> {
     last_collection_id: setting(connection, "lastCollectionId")?.filter(|value| !value.is_empty()),
     banks: load_banks(connection)?,
     papers,
+    pending_session: setting(connection, "pendingSession")?
+      .filter(|value| !value.is_empty())
+      .and_then(|value| serde_json::from_str(&value).ok()),
   })
 }
 
@@ -598,8 +645,8 @@ fn upsert_bank(tx: &Transaction, bank: &BankRecord) -> Result<(), String> {
     .map_err(|error| format!("清理旧题目失败: {error}"))?;
   for (index, question) in bank.questions.iter().enumerate() {
     tx.execute(
-      "INSERT INTO questions(bank_id, ordinal, type, stem, options, answer, explanation, difficulty, tags)
-       VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+      "INSERT INTO questions(bank_id, ordinal, type, stem, options, answer, explanation, difficulty, tags, image, option_images)
+       VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
       params![
         bank.id,
         index as i64 + 1,
@@ -609,7 +656,9 @@ fn upsert_bank(tx: &Transaction, bank: &BankRecord) -> Result<(), String> {
         json(&question.answer),
         question.explanation,
         question.difficulty,
-        json(&question.tags)
+        json(&question.tags),
+        question.image,
+        json(&question.option_images)
       ],
     )
     .map_err(|error| format!("写入题目失败: {error}"))?;
@@ -626,6 +675,13 @@ fn replace_all(connection: &mut Connection, snapshot: &Snapshot) -> Result<(), S
   .map_err(|error| format!("清空旧数据失败: {error}"))?;
   save_settings_tx(&tx, &snapshot.settings)?;
   set_setting_tx(&tx, "lastCollectionId", snapshot.last_collection_id.as_deref().unwrap_or(""))?;
+  // 未完成会话随快照整体替换：备份恢复后不该保留旧机器的半截进度。
+  let pending = snapshot
+    .pending_session
+    .as_ref()
+    .map(|value| value.to_string())
+    .unwrap_or_default();
+  set_setting_tx(&tx, "pendingSession", &pending)?;
   for (index, favorite) in snapshot.favorites.iter().enumerate() {
     tx.execute(
       "INSERT INTO favorites(question_id, created_at) VALUES(?1, ?2)",
@@ -776,6 +832,13 @@ pub fn db_save_settings(db: State<Db>, settings: SettingsRecord) -> Result<(), S
 pub fn db_set_last_collection(db: State<Db>, collection_id: Option<String>) -> Result<(), String> {
   let connection = lock(&db)?;
   set_setting(&connection, "lastCollectionId", collection_id.as_deref().unwrap_or(""))
+}
+
+#[tauri::command]
+pub fn db_set_pending_session(db: State<Db>, session: Option<serde_json::Value>) -> Result<(), String> {
+  let connection = lock(&db)?;
+  let payload = session.map(|value| value.to_string()).unwrap_or_default();
+  set_setting(&connection, "pendingSession", &payload)
 }
 
 #[tauri::command]
@@ -957,6 +1020,8 @@ pub fn db_reset_progress(db: State<Db>) -> Result<(), String> {
   )
   .map_err(|error| format!("重置失败: {error}"))?;
   set_setting_tx(&tx, "lastCollectionId", "")?;
+  // 未完成会话也要清：否则「继续上次」会带用户回到一个已被清空进度的练习。
+  set_setting_tx(&tx, "pendingSession", "")?;
   tx.commit().map_err(|error| format!("提交失败: {error}"))
 }
 
@@ -1040,6 +1105,8 @@ mod tests {
             explanation: "解析".into(),
             difficulty: 2,
             tags: vec![],
+            image: None,
+            option_images: vec![],
           },
           QuestionRecord {
             kind: "judge".into(),
@@ -1049,6 +1116,8 @@ mod tests {
             explanation: "".into(),
             difficulty: 1,
             tags: vec![],
+            image: None,
+            option_images: vec![],
           },
         ],
       }],
@@ -1061,6 +1130,14 @@ mod tests {
         order: "random".into(),
         created_at: 11,
       }],
+      pending_session: Some(serde_json::json!({
+        "id": "s1",
+        "mode": "practice",
+        "collectionId": "bank",
+        "questionIds": ["bank-1-1"],
+        "answers": { "bank-1-1": [0] },
+        "index": 0
+      })),
     };
     replace_all(&mut connection, &snapshot).unwrap();
     let loaded = load_snapshot(&connection).unwrap();
@@ -1073,6 +1150,10 @@ mod tests {
     assert_eq!(loaded.daily[0].answered, 2);
     assert!(!loaded.settings.show_sample_banks);
     assert_eq!(loaded.papers[0].collection_ids, vec!["bank".to_string()]);
+    // 未完成会话必须原样往返：它是「关掉应用还能继续做题」的唯一依据。
+    let pending = loaded.pending_session.expect("pending session should round-trip");
+    assert_eq!(pending["id"], "s1");
+    assert_eq!(pending["answers"]["bank-1-1"][0], 0);
   }
 
   #[test]
@@ -1157,6 +1238,8 @@ mod tests {
         explanation: String::new(),
         difficulty: 1,
         tags: vec![],
+        image: None,
+        option_images: vec![],
       }],
     }
   }
@@ -1192,34 +1275,22 @@ mod tests {
       .execute("INSERT INTO meta(key, value) VALUES('schema_version', '1')", [])
       .unwrap();
 
-    let tx = connection.transaction().unwrap();
-    upsert_bank(
-      &tx,
-      &BankRecord {
-        id: "kept".into(),
-        title: "已有题库".into(),
-        subtitle: String::new(),
-        description: String::new(),
-        exam: String::new(),
-        icon: "book".into(),
-        accent: "#000".into(),
-        level: "入门".into(),
-        duration_min: 10,
-        tags: vec![],
-        imported_at: 1,
-        questions: vec![QuestionRecord {
-          kind: "single".into(),
-          stem: "题干".into(),
-          options: vec!["A".into()],
-          answer: vec![0],
-          explanation: String::new(),
-          difficulty: 1,
-          tags: vec![],
-        }],
-      },
-    )
-    .unwrap();
-    tx.commit().unwrap();
+    // 用 v1 的列直接插数据（不能用 upsert_bank：那是 v2 的写入路径，
+    // 会引用 v1 还没有的 image 列，测的就不是「老库升级」了）。
+    connection
+      .execute(
+        "INSERT INTO banks(id, title, subtitle, description, exam, icon, accent, level, duration_min, tags, imported_at)
+         VALUES('kept', '已有题库', '', '', '', 'book', '#000', '入门', 10, '[]', 1)",
+        [],
+      )
+      .unwrap();
+    connection
+      .execute(
+        "INSERT INTO questions(bank_id, ordinal, type, stem, options, answer, explanation, difficulty, tags)
+         VALUES('kept', 1, 'single', '题干', '[\"A\"]', '[0]', '', 1, '[]')",
+        [],
+      )
+      .unwrap();
 
     migrate(&mut connection).unwrap();
     migrate(&mut connection).unwrap();
@@ -1229,6 +1300,9 @@ mod tests {
     assert_eq!(banks.len(), 1, "迁移不应清空已有题库");
     assert_eq!(banks[0].id, "kept");
     assert_eq!(banks[0].questions.len(), 1);
+    // v2 新增的列对老数据给出安全默认值：无图、无选项图。
+    assert_eq!(banks[0].questions[0].image, None);
+    assert!(banks[0].questions[0].option_images.is_empty());
   }
 
   #[test]

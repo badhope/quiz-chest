@@ -31,6 +31,7 @@ pub fn run() {
       db::db_rebuild,
       db::db_save_settings,
       db::db_set_last_collection,
+      db::db_set_pending_session,
       db::db_set_favorite,
       db::db_clear_favorites,
       db::db_record_wrong,

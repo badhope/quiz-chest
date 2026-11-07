@@ -16,6 +16,7 @@ function brokenRepository(message: string): Repository {
     load: () => Promise.reject(new Error(message)),
     saveSettings: () => Promise.resolve(),
     setLastCollection: () => Promise.resolve(),
+    setPendingSession: () => Promise.resolve(),
     setFavorite: () => Promise.resolve(),
     clearFavorites: () => Promise.resolve(),
     recordWrong: () => Promise.resolve(),

@@ -179,6 +179,7 @@ describe('IndexedDB 仓储', () => {
       lastCollectionId: 'bank-a',
       banks: [bank('bank-a', 2)],
       papers: [paper],
+      pendingSession: null,
     })
     await repo.replaceAll(next)
     const snapshot = await repo.load()

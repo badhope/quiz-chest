@@ -77,6 +77,36 @@ export interface AppSettings {
 }
 
 /** 数据库中的完整状态，用于启动加载与整库替换。 */
+/**
+ * 未做完的练习会话。
+ *
+ * 为什么必须持久化到数据库而不是内存/sessionStorage：用户常在手机上做半套题
+ * 就切走，系统可能随时回收进程；只在内存里等于「离开就重来」，
+ * 这是刷题类应用最伤人的体验缺陷。
+ *
+ * 只存一份：同一时间只保留最近一次未完成的会话，开始新练习会覆盖它。
+ * 完成的会话走 HistoryEntry，不在这里留痕。
+ */
+export interface PendingSession {
+  /** 由调用方生成，用于区分「同一次会话」的多次保存。 */
+  id: string
+  mode: 'practice' | 'exam' | 'review'
+  collectionId: string
+  collectionTitle: string
+  domainId?: string
+  /** 冻结的题序（题目 ID），保证续做时顺序与离开前一致。 */
+  questionIds: string[]
+  answers: Record<string, number[]>
+  /** 已核对（查看过解析）的题目 ID；练习模式下用于恢复「已提交」状态。 */
+  checkedIds: string[]
+  index: number
+  startedAt: number
+  /** 考试模式的剩余秒数；练习模式为 null。 */
+  remainingSec: number | null
+  /** 自定义组卷的卷名等额外信息。 */
+  title: string
+}
+
 export interface DataSnapshot {
   settings: AppSettings
   favorites: string[]
@@ -86,4 +116,6 @@ export interface DataSnapshot {
   lastCollectionId: string | null
   banks: ImportedBank[]
   papers: PaperRecord[]
+  /** 未完成的会话；null 表示没有。 */
+  pendingSession: PendingSession | null
 }

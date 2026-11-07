@@ -6,6 +6,7 @@ import type {
   HistoryEntry,
   ImportedBank,
   PaperRecord,
+  PendingSession,
   WrongEntry,
 } from '../data/records'
 import { DEFAULT_SETTINGS, emptySnapshot } from '../services/repository'
@@ -37,6 +38,8 @@ interface AppState {
   banks: ImportedBank[]
   banksVersion: number
   papers: PaperRecord[]
+  /** 未完成的练习；有值时首页与题库页可提示「继续上次」。 */
+  pendingSession: PendingSession | null
   hydration: HydrationStatus
   hydrationError: string | null
   persistenceError: string | null
@@ -55,6 +58,8 @@ interface AppState {
   addHistory: (entry: HistoryEntry) => void
   clearHistory: () => void
   setLastCollection: (collectionId: string) => void
+  savePendingSession: (session: PendingSession) => void
+  clearPendingSession: () => void
   /**
    * 返回 Promise 的操作是「用户会看到保存结果」的那几个。
    * 界面必须 await 后再提示成功，落库失败要能报出来。
@@ -129,6 +134,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
   banks: [],
   banksVersion: 0,
   papers: [],
+  pendingSession: null,
   hydration: 'idle',
   hydrationError: null,
   persistenceError: null,
@@ -249,6 +255,16 @@ export const useAppStore = create<AppState>()((set, get) => ({
     persist((repo) => repo.setLastCollection(collectionId))
   },
 
+  savePendingSession: (session) => {
+    set({ pendingSession: session })
+    persist((repo) => repo.setPendingSession(session))
+  },
+
+  clearPendingSession: () => {
+    set({ pendingSession: null })
+    persist((repo) => repo.setPendingSession(null))
+  },
+
   addBank: (bank) => {
     set((state) => ({
       banks: [...state.banks.filter((item) => item.id !== bank.id), bank],
@@ -296,6 +312,9 @@ export const useAppStore = create<AppState>()((set, get) => ({
       history: [],
       daily: {},
       lastCollectionId: null,
+      // 重置学习数据也要丢掉半截会话：否则「继续上次」会带用户回到
+      // 一个已经被清空进度的练习里。
+      pendingSession: null,
     })
     persist((repo) => repo.resetProgress())
   },
@@ -311,6 +330,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
       banksVersion: state.banksVersion + 1,
       papers: data.papers,
       lastCollectionId: null,
+      pendingSession: null,
     }))
     const next: DataSnapshot = {
       settings: { ...get().settings, ...data.settings },
@@ -321,6 +341,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
       lastCollectionId: null,
       banks: data.banks,
       papers: data.papers,
+      pendingSession: null,
     }
     return persist((repo) => repo.replaceAll(next), { rethrow: true })
   },
@@ -361,6 +382,8 @@ async function migrateLegacyStorage(
       lastCollectionId: legacy.lastCollectionId ?? null,
       banks: legacy.banks ?? [],
       papers: legacy.papers ?? [],
+      // 旧版没有会话续做，迁移时一律视为没有未完成会话。
+      pendingSession: null,
     }
     await repository.replaceAll(merged)
     resilientStorage.removeItem(LEGACY_STORAGE_KEY)

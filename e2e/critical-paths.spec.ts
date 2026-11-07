@@ -286,3 +286,64 @@ test('Excel(.xlsx) 文件可直接导入', async ({ page }) => {
   const stores = await readStores(page)
   expect(stores.banks.map((bank) => bank.title)).toContain('Excel 上传卷')
 })
+
+test('练习到一半离开，再进来能接着做（断点续做）', async ({ page }) => {
+  await importCsv(page, CSV, 'E2E 题库')
+  await openBank(page)
+  await page.getByRole('link', { name: /顺序练习/ }).click()
+
+  // 第 1 题答错并核对，然后切到第 2 题
+  await page.getByRole('button', { name: /^A 10$/ }).click()
+  await page.getByRole('button', { name: /确认答案/ }).click()
+  await expect(page.getByText('回答错误')).toBeVisible()
+  await page.getByRole('button', { name: /下一题/ }).click()
+
+  // 等待防抖保存（400ms）落库
+  await expect.poll(async () => (await readStores(page)).pendingSession?.index).toBe(1)
+
+  // 离开题库页——相当于中途退出
+  await page.goto('/')
+  const resume = page.getByRole('link', { name: /继续「E2E 题库」/ })
+  await expect(resume).toBeVisible()
+
+  // 回到练习：应停在第 2 题，且第 1 题已核对过（解析直接展开）
+  await resume.click()
+  await expect(page.getByRole('group', { name: '选项' })).toBeVisible()
+  // 第 2 题是多选题；若回到第 1 题会是单选题
+  await expect(page.getByText('多选题', { exact: true })).toBeVisible()
+
+  // 交卷后会话被清除
+  await page.getByRole('button', { name: '交卷' }).click()
+  await page.getByRole('button', { name: '提交并查看结果' }).click()
+  await expect.poll(async () => (await readStores(page)).pendingSession).toBeNull()
+})
+
+test('带配图的题目能导入并渲染图片', async ({ page }) => {
+  // 1x1 透明 PNG，内嵌为 data URI，离线可用
+  const png =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
+  const csv = `title,stem,optionA,optionB,answer,explanation,type,image
+图解题库,下图显示了什么,圆形,方形,A,图中是一个圆点,single,${png}`
+
+  await page.goto('/import')
+  await page.getByRole('textbox', { name: '粘贴 JSON 内容' }).fill(csv)
+  await page.getByRole('button', { name: /校验并预览/ }).click()
+  await page.getByRole('button', { name: /确认导入 1 题/ }).click()
+  await expect(page.getByRole('heading', { name: /已导入 1 题/ })).toBeVisible()
+
+  const stores = await readStores(page)
+  const bank = stores.banks.find((item) => item.title === '图解题库')
+  expect(bank?.questions[0].image).toBe(png)
+
+  // 进入练习页，图片元素必须真的渲染出来且加载成功
+  await page.goto('/library')
+  await page.getByRole('link', { name: '图解题库', exact: true }).first().click()
+  await page.getByRole('link', { name: /顺序练习/ }).click()
+  const img = page.locator('.question-figure img')
+  await expect(img).toBeVisible()
+  const loaded = await img.evaluate((element) => {
+    const image = element as HTMLImageElement
+    return image.complete && image.naturalWidth > 0
+  })
+  expect(loaded).toBe(true)
+})

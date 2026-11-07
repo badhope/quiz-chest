@@ -82,6 +82,9 @@ export function createMemoryRepository(): Repository {
     async setLastCollection(collectionId) {
       snapshot.lastCollectionId = collectionId
     },
+    async setPendingSession(session) {
+      snapshot.pendingSession = session ? { ...session } : null
+    },
     async setFavorite(questionId, favorite) {
       const set = new Set(snapshot.favorites)
       if (favorite) set.add(questionId)
@@ -141,6 +144,7 @@ export function createMemoryRepository(): Repository {
         history: [],
         daily: {},
         lastCollectionId: null,
+        pendingSession: null,
       }
     },
     async replaceAll(next: DataSnapshot) {

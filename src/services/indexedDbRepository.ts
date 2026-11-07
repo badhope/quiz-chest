@@ -4,6 +4,7 @@ import type {
   HistoryEntry,
   ImportedBank,
   PaperRecord,
+  PendingSession,
   WrongEntry,
 } from '../data/records'
 import { normalizeSnapshot, type Repository } from './repository'
@@ -136,7 +137,7 @@ export function createIndexedDbRepository(): Repository {
 
     async load(): Promise<DataSnapshot> {
       const db = await database()
-      const [settings, favorites, wrong, history, daily, papers, banks, lastCollectionId] =
+      const [settings, favorites, wrong, history, daily, papers, banks, lastCollectionId, pendingSession] =
         await Promise.all([
           settingsOf(db),
           getAll<{ questionId: string }>(db, STORES.favorites),
@@ -146,6 +147,7 @@ export function createIndexedDbRepository(): Repository {
           getAll<PaperRecord>(db, STORES.papers),
           getAll<ImportedBank>(db, STORES.banks),
           readMeta<string | null>(db, 'lastCollectionId'),
+          readMeta<PendingSession | null>(db, 'pendingSession'),
         ])
       const sortedHistory = [...history].sort((a, b) => b.finishedAt - a.finishedAt).slice(0, 100)
       return normalizeSnapshot({
@@ -159,6 +161,7 @@ export function createIndexedDbRepository(): Repository {
         lastCollectionId: lastCollectionId ?? null,
         banks: banks.sort((a, b) => b.importedAt - a.importedAt),
         papers: papers.sort((a, b) => b.createdAt - a.createdAt).slice(0, 20),
+        pendingSession: pendingSession ?? null,
       })
     },
 
@@ -170,6 +173,11 @@ export function createIndexedDbRepository(): Repository {
     async setLastCollection(collectionId: string | null): Promise<void> {
       const db = await database()
       await writeMeta(db, [{ key: 'lastCollectionId', value: collectionId }])
+    },
+
+    async setPendingSession(session: PendingSession | null): Promise<void> {
+      const db = await database()
+      await writeMeta(db, [{ key: 'pendingSession', value: session }])
     },
 
     async setFavorite(questionId: string, favorite: boolean): Promise<void> {
@@ -274,7 +282,10 @@ export function createIndexedDbRepository(): Repository {
         deleteAll(db, STORES.history),
         deleteAll(db, STORES.daily),
       ])
-      await writeMeta(db, [{ key: 'lastCollectionId', value: null }])
+      await writeMeta(db, [
+        { key: 'lastCollectionId', value: null },
+        { key: 'pendingSession', value: null },
+      ])
     },
 
     async replaceAll(snapshot: DataSnapshot): Promise<void> {
@@ -286,6 +297,10 @@ export function createIndexedDbRepository(): Repository {
       tx.objectStore(STORES.meta).put({
         key: 'lastCollectionId',
         value: snapshot.lastCollectionId,
+      })
+      tx.objectStore(STORES.meta).put({
+        key: 'pendingSession',
+        value: snapshot.pendingSession,
       })
       for (const questionId of snapshot.favorites) {
         tx.objectStore(STORES.favorites).put({ questionId })

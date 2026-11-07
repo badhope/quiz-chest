@@ -21,6 +21,8 @@ export interface ImportQuestionInput {
   explanation: string
   difficulty: Difficulty
   tags: string[]
+  image?: string
+  optionImages?: string[]
 }
 
 export interface ImportIssue {
@@ -45,6 +47,9 @@ const ACCENTS = [
 const HEADERS = [
   'title', 'stem', 'optionA', 'optionB', 'optionC', 'optionD', 'optionE', 'optionF',
   'answer', 'explanation', 'type', 'difficulty', 'tags',
+  // 配图列：image 是题干图（URL 或 data URI），optionImageA..F 是选项图。
+  'image', 'optionImageA', 'optionImageB', 'optionImageC', 'optionImageD',
+  'optionImageE', 'optionImageF',
 ] as const
 
 /** 只有这几列是必须的；其余列缺省时走默认值。 */
@@ -189,7 +194,28 @@ function seedFromRow(row: Record<string, unknown>, line: number, issues: ImportI
   const tags = asString(row.tags)
     ? asString(row.tags).split(/[;；|]/).map((tag) => tag.trim()).filter(Boolean)
     : []
-  return { type, stem, options, answer, explanation, difficulty, tags }
+
+  // 配图：只接受 http(s) 外链与 data:image 内嵌两种形式。
+  // 其他协议（javascript:, file:）一律丢弃——它们要么是 XSS 载体，
+  // 要么在 WebView 里根本加载不出来，静默保留只会变成坏图。
+  const image = normalizeImageSource(asString(row.image))
+  const optionImages: string[] = []
+  for (let i = 0; i < options.length; i += 1) {
+    optionImages.push(normalizeImageSource(asString(row[`optionImage${String.fromCharCode(65 + i)}`])))
+  }
+  const hasOptionImages = optionImages.some(Boolean)
+
+  return {
+    type,
+    stem,
+    options,
+    answer,
+    explanation,
+    difficulty,
+    tags,
+    ...(image ? { image } : {}),
+    ...(hasOptionImages ? { optionImages } : {}),
+  }
 }
 
 function normalizeMeta(raw: Record<string, unknown>): Pick<
@@ -216,6 +242,21 @@ function normalizeMeta(raw: Record<string, unknown>): Pick<
       ? raw.tags.map(asString).filter(Boolean)
       : asString(raw.tags).split(/[;；|]/).map((tag) => tag.trim()).filter(Boolean),
   }
+}
+
+/**
+ * 白名单校验图片来源。
+ *
+ * 为什么必须做：题干图会直接进 `<img src>`。允许 `javascript:` 之类的协议
+ * 等于把导入文件变成脚本执行入口；允许 `file:` 则在 WebView 里必然坏图。
+ * 只放行 http/https 与 data:image，其余一律当作「没有图」。
+ */
+export function normalizeImageSource(raw: string): string {
+  const value = raw.trim()
+  if (!value) return ''
+  if (/^https?:\/\//i.test(value)) return value
+  if (/^data:image\/(png|jpe?g|gif|webp|svg\+xml);base64,/i.test(value)) return value
+  return ''
 }
 
 export function hashCode(text: string): number {
@@ -310,20 +351,57 @@ function splitCsvLine(line: string): string[] {
  * 题型被读成题干。这里只在「答案列恰好是单个 A-F 字母，紧随其后的多余列
  * 也都是单个 A-F 字母」时合并回去，避免误伤正常的宽表。
  */
+/**
+ * 合并被逗号切开的 data URI。
+ *
+ * `data:image/png;base64,AAAA` 里自带一个逗号。CSV 规范要求这种字段加引号，
+ * 但用户从 Excel 复制过来通常没有，于是单元格被多切一刀，图片列拿到
+ * `data:image/png;base64`、后面的 base64 掉到下一列。
+ *
+ * 处理方式：只对「以 data:image 开头且还没结束」的单元格，把它与后续单元格
+ * 用逗号拼回去，直到出现的片段以 base64 合法字符结尾为止。
+ * 只影响图片列，不动其它字段，避免把有意的空列合并掉。
+ */
+function repairSplitDataUri(cells: string[]): string[] {
+  const result = [...cells]
+  for (let i = 0; i < result.length; i += 1) {
+    const value = result[i] ?? ''
+    if (!/^data:image\//i.test(value.trim())) continue
+    // 完整的 data URI 一定含有「;base64,」且逗号后有内容。
+    if (/^data:image\/[^,]+;base64,.+/i.test(value.trim())) continue
+    // 被切断：把后面的片段拼回来，最多再吃 3 段（base64 里再出现逗号极罕见）。
+    let merged = value
+    let consumed = 0
+    while (consumed < 3 && i + 1 + consumed < result.length) {
+      const next = result[i + 1 + consumed]
+      merged = `${merged},${next}`
+      consumed += 1
+      if (/^data:image\/[^,]+;base64,[A-Za-z0-9+/=]+$/i.test(merged.trim())) break
+    }
+    if (consumed > 0 && /^data:image\/[^,]+;base64,/i.test(merged.trim())) {
+      result.splice(i, 1 + consumed, merged)
+    }
+  }
+  return result
+}
+
 function repairUnquotedAnswer(
   cells: string[],
   headers: string[],
 ): string[] {
-  if (cells.length <= headers.length) return cells
+  const repaired = repairSplitDataUri(cells)
+  if (repaired.length <= headers.length) return repaired
+  const cells2 = repaired
+  if (cells2.length <= headers.length) return cells2
   const answerIndex = headers.findIndex((header) => header.toLowerCase() === 'answer')
-  if (answerIndex < 0) return cells
-  const extra = cells.length - headers.length
-  const answerCell = (cells[answerIndex] ?? '').trim()
-  if (!/^[A-Fa-f]$/.test(answerCell)) return cells
-  const overflow = cells.slice(answerIndex + 1, answerIndex + 1 + extra)
-  if (overflow.length !== extra) return cells
-  if (!overflow.every((cell) => /^[A-Fa-f]$/.test(cell.trim()))) return cells
-  const merged = [...cells]
+  if (answerIndex < 0) return cells2
+  const extra = cells2.length - headers.length
+  const answerCell = (cells2[answerIndex] ?? '').trim()
+  if (!/^[A-Fa-f]$/.test(answerCell)) return cells2
+  const overflow = cells2.slice(answerIndex + 1, answerIndex + 1 + extra)
+  if (overflow.length !== extra) return cells2
+  if (!overflow.every((cell) => /^[A-Fa-f]$/.test(cell.trim()))) return cells2
+  const merged = [...cells2]
   merged.splice(answerIndex, 1 + extra, [answerCell, ...overflow.map((c) => c.trim())].join(','))
   return merged
 }

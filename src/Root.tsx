@@ -81,6 +81,8 @@ export function Root() {
             lastCollectionId: null,
             banks: data.banks,
             papers: data.papers,
+            // 恢复备份不应带回旧机器上做了一半的会话。
+            pendingSession: null,
           }),
         )
         setRestoreMessage('恢复成功，正在重新加载…')

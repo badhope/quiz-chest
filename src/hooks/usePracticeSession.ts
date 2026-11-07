@@ -71,23 +71,61 @@ export function usePracticeSession(options: PracticeSessionOptions): PracticeSes
   const removeWrong = useAppStore((state) => state.removeWrong)
   const addHistory = useAppStore((state) => state.addHistory)
   const setLastCollection = useAppStore((state) => state.setLastCollection)
+  const savePendingSession = useAppStore((state) => state.savePendingSession)
+  const clearPendingSession = useAppStore((state) => state.clearPendingSession)
+  const pendingSession = useAppStore((state) => state.pendingSession)
   const autoNext = useAppStore((state) => state.settings.autoNext)
 
   // 题目列表在首次渲染时冻结：练习过程中题库变化不应改变本次题序。
   const [sessionQuestions] = useState<Question[]>(() =>
     mode === 'review' ? questions.filter((question) => wrongBook[question.id]) : questions,
   )
-  const [answers, setAnswers] = useState<Record<string, number[]>>({})
-  const [checked, setChecked] = useState<Record<string, boolean>>({})
-  const [index, setIndex] = useState(0)
-  const [showAnalysis, setShowAnalysis] = useState(false)
 
+  /**
+   * 续做：只在「同一份题、同一模式、同一题库」时恢复。
+   * 题目 ID 逐位比对，防止题库被编辑后题序变化导致答案错位。
+   */
+  const resumable = useMemo(() => {
+    if (!pendingSession) return null
+    if (pendingSession.mode !== mode) return null
+    if (pendingSession.collectionId !== historyCollectionId) return null
+    const currentIds = sessionQuestions.map((question) => question.id)
+    if (currentIds.length !== pendingSession.questionIds.length) return null
+    if (currentIds.some((id, i) => id !== pendingSession.questionIds[i])) return null
+    return pendingSession
+  }, [pendingSession, mode, historyCollectionId, sessionQuestions])
+
+  const [answers, setAnswers] = useState<Record<string, number[]>>(() => resumable?.answers ?? {})
+  const [checked, setChecked] = useState<Record<string, boolean>>(() => {
+    const restored: Record<string, boolean> = {}
+    for (const id of resumable?.checkedIds ?? []) restored[id] = true
+    return restored
+  })
+  const [index, setIndex] = useState(() => {
+    const target = resumable?.index ?? 0
+    return Math.min(Math.max(0, target), Math.max(0, sessionQuestions.length - 1))
+  })
+  const [showAnalysis, setShowAnalysis] = useState(() => {
+    // 恢复时如果当前题已核对过，直接把解析展开，避免用户以为刚选的答案没生效。
+    const currentId = sessionQuestions[resumable?.index ?? 0]?.id
+    return currentId ? Boolean(resumable?.checkedIds?.includes(currentId)) : false
+  })
+  const resumedRef = useRef(Boolean(resumable))
+  void resumedRef
+
+  // 初始值留空，由下面的 effect 赋值：渲染期调用 Date.now() 违反纯函数约束。
   const startedAt = useRef<number | null>(null)
   const finishedRef = useRef(false)
+  /** 待执行的自动保存定时器；交卷时要立刻取消，否则会把已完成的会话又写回库。 */
+  const autosaveTimer = useRef<number | null>(null)
 
   useEffect(() => {
-    if (startedAt.current === null) startedAt.current = Date.now()
-  }, [])
+    // 续做时沿用原会话的开始时间，这样「本次用时」是累计的，
+    // 而不是每次打开都从零开始。
+    if (startedAt.current === null) {
+      startedAt.current = resumable?.startedAt ?? Date.now()
+    }
+  }, [resumable])
 
   const elapsed = useTimer(true)
 
@@ -180,6 +218,12 @@ export function usePracticeSession(options: PracticeSessionOptions): PracticeSes
   const finish = useCallback(() => {
     if (finishedRef.current) return
     finishedRef.current = true
+    // 关键顺序：先取消待执行的自动保存，再清库里的会话。
+    // 否则防抖定时器会在 clear 之后触发，把刚交的卷又写成「未完成」。
+    if (autosaveTimer.current !== null) {
+      window.clearTimeout(autosaveTimer.current)
+      autosaveTimer.current = null
+    }
 
     const started = startedAt.current ?? Date.now()
     const durationSec = Math.max(1, Math.round((Date.now() - started) / 1000))
@@ -222,6 +266,10 @@ export function usePracticeSession(options: PracticeSessionOptions): PracticeSes
       setLastCollection(historyCollectionId)
     }
 
+    // 交卷即清掉未完成会话：这套题已经归档进练习记录，
+    // 再提示「继续上次」会让用户做一遍已交过的卷子。
+    clearPendingSession()
+
     const params = new URLSearchParams({
       mode,
       correct: String(correct),
@@ -244,6 +292,7 @@ export function usePracticeSession(options: PracticeSessionOptions): PracticeSes
     navigate,
     recordWrong,
     setLastCollection,
+    clearPendingSession,
     backTo,
   ])
 
@@ -273,6 +322,51 @@ export function usePracticeSession(options: PracticeSessionOptions): PracticeSes
     }, 900)
     return () => window.clearTimeout(timer)
   }, [autoNext, mode, current, checked, answers, index, sessionQuestions.length])
+
+  // 自动保存进度：每次答案/核对状态/当前题变化都落库（防抖 400ms）。
+  // 这是「切走再回来能继续」的唯一实现路径——组件卸载时不可靠地
+  // 执行异步写入，浏览器也可能直接杀进程。
+  useEffect(() => {
+    if (finishedRef.current) return undefined
+    if (sessionQuestions.length === 0) return undefined
+    // 一题没答且停在第 1 题：还没真正开始，不写库，免得首页误报「继续上次」。
+    if (Object.keys(answers).length === 0 && index === 0) return undefined
+
+    autosaveTimer.current = window.setTimeout(() => {
+      savePendingSession({
+        id: `${historyCollectionId}:${mode}:${startedAt.current ?? 0}`,
+        mode,
+        collectionId: historyCollectionId,
+        collectionTitle: historyTitle,
+        domainId: historyDomainId,
+        questionIds: sessionQuestions.map((question) => question.id),
+        answers,
+        checkedIds: Object.keys(checked).filter((id) => checked[id]),
+        index,
+        startedAt: startedAt.current ?? Date.now(),
+        remainingSec: hasTimeLimit ? remainingSec : null,
+        title: historyTitle,
+      })
+    }, 400)
+    return () => {
+      if (autosaveTimer.current !== null) {
+        window.clearTimeout(autosaveTimer.current)
+        autosaveTimer.current = null
+      }
+    }
+  }, [
+    answers,
+    checked,
+    index,
+    sessionQuestions,
+    mode,
+    historyCollectionId,
+    historyTitle,
+    historyDomainId,
+    hasTimeLimit,
+    remainingSec,
+    savePendingSession,
+  ])
 
   const progress =
     sessionQuestions.length === 0
