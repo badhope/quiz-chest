@@ -347,3 +347,48 @@ test('带配图的题目能导入并渲染图片', async ({ page }) => {
   })
   expect(loaded).toBe(true)
 })
+
+test('编辑题库会生成历史版本，可回滚', async ({ page }) => {
+  await importCsv(page, CSV, 'E2E 题库')
+  await openBank(page)
+  await page.getByRole('link', { name: /编辑题库/ }).click()
+
+  const stemBox = page.getByLabel('第 1 题题干')
+  const originalStem = await stemBox.inputValue()
+
+  // 第一次修改并保存
+  await stemBox.fill('第一次修改后的题干')
+  await page.getByRole('button', { name: /保存修改/ }).click()
+  await expect(page.getByText('已保存，题库内容与编号均已更新')).toBeVisible()
+
+  // 历史版本面板出现，含 v1
+  await expect(page.getByText(/历史版本（1）/)).toBeVisible()
+  await page.locator('.edit-history summary').click()
+  await expect(page.getByText('v1', { exact: true })).toBeVisible()
+
+  // 再改一次，历史应变成 2 份
+  await stemBox.fill('第二次修改后的题干')
+  await page.getByRole('button', { name: /保存修改/ }).click()
+  await expect(page.getByText(/历史版本（2）/)).toBeVisible()
+
+  // 历史按时间倒序：v2 存的是「第一次修改后」的内容，v1 是最初的原始内容。
+  // 回滚到 v1 应拿回原始题干。
+  page.on('dialog', (dialog) => dialog.accept())
+  await page.locator('.edit-history li').last().getByRole('button', { name: /回滚/ }).click()
+
+  await expect.poll(async () => {
+    const stores = await readStores(page)
+    const bank = stores.banks.find((item) => item.title === 'E2E 题库')
+    return bank?.questions[0].stem
+  }).toBe(originalStem)
+
+  // 回滚本身也是「覆盖」，当前内容会被存成新的历史版本。
+  const stores = await readStores(page)
+  expect(stores.bankSnapshots.length).toBeGreaterThan(0)
+  // 回滚前的「第二次修改」应该能在历史里找到，说明回滚可逆
+  expect(
+    stores.bankSnapshots.some((snapshot) =>
+      snapshot.bank.questions.some((question) => question.stem === '第二次修改后的题干'),
+    ),
+  ).toBe(true)
+})

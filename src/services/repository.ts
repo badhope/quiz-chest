@@ -3,6 +3,7 @@ import type {
   DataSnapshot,
   DailyStat,
   HistoryEntry,
+  BankSnapshot,
   ImportedBank,
   PaperRecord,
   PendingSession,
@@ -35,6 +36,15 @@ export interface Repository {
   setLastCollection(collectionId: string | null): Promise<void>
   /** 保存/清除未完成会话。传 null 表示清除（完成或放弃时调用）。 */
   setPendingSession(session: PendingSession | null): Promise<void>
+  /**
+   * 追加一份题库历史版本，并按上限淘汰同一题库的旧快照。
+   * 传整库快照（含题目），因此上限必须在实现里强制，否则会无限增长。
+   */
+  addBankSnapshot(snapshot: BankSnapshot): Promise<void>
+  /** 删除某份快照（回滚后清理或用户手动删除）。 */
+  removeBankSnapshot(snapshotId: string): Promise<void>
+  /** 清空某个题库的全部历史（删除题库时调用）。 */
+  clearBankSnapshots(bankId: string): Promise<void>
   /**
    * 清空学习数据（收藏/错题/记录/统计/未完成会话），保留题库与设置。
    * 实现必须把 pendingSession 也清掉，否则「继续上次」会指向已清空的练习。
@@ -80,6 +90,7 @@ export function emptySnapshot(): DataSnapshot {
     banks: [],
     papers: [],
     pendingSession: null,
+    bankSnapshots: [],
   }
 }
 
@@ -102,6 +113,7 @@ export interface RawSnapshot {
   banks: ImportedBank[]
   papers: PaperRecord[]
   pendingSession: PendingSession | null
+  bankSnapshots: BankSnapshot[]
 }
 
 export function normalizeSnapshot(raw: RawSnapshot): DataSnapshot {
@@ -115,6 +127,7 @@ export function normalizeSnapshot(raw: RawSnapshot): DataSnapshot {
     banks: raw.banks ?? [],
     papers: raw.papers ?? [],
     pendingSession: raw.pendingSession ?? null,
+    bankSnapshots: raw.bankSnapshots ?? [],
   }
 }
 
@@ -129,5 +142,6 @@ export function snapshotToRaw(snapshot: DataSnapshot): RawSnapshot {
     banks: snapshot.banks,
     papers: snapshot.papers,
     pendingSession: snapshot.pendingSession,
+    bankSnapshots: snapshot.bankSnapshots,
   }
 }

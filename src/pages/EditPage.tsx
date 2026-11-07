@@ -4,7 +4,7 @@ import { useAppStore } from '../store/useAppStore'
 import { buildQuestionSeed, type ImportIssue } from '../lib/importer'
 import type { QuestionType } from '../data/types'
 import { Badge, EmptyState } from '../components/ui/primitives'
-import { ArrowLeft, CircleCheck, CircleX, Layers, Save } from '../components/ui/icons'
+import { ArrowLeft, CircleCheck, CircleX, Layers, RotateCcw, Save, Trash2 } from '../components/ui/icons'
 
 /**
  * 题库编辑器（仅导入题库）。
@@ -37,6 +37,10 @@ export function EditPage() {
   const { collectionId = '' } = useParams()
   const bank = useAppStore((state) => state.banks.find((item) => item.id === collectionId))
   const addBank = useAppStore((state) => state.addBank)
+  const archiveBankVersion = useAppStore((state) => state.archiveBankVersion)
+  const bankSnapshots = useAppStore((state) => state.bankSnapshots)
+  const rollbackBankVersion = useAppStore((state) => state.rollbackBankVersion)
+  const removeBankSnapshot = useAppStore((state) => state.removeBankSnapshot)
   const banksVersion = useAppStore((state) => state.banksVersion)
 
   const [title, setTitle] = useState(bank?.title ?? '')
@@ -58,6 +62,39 @@ export function EditPage() {
   const [saveError, setSaveError] = useState('')
   // 一次渲染多少题。每题有 6~12 个输入控件，全量渲染上千题会明显卡顿。
   const [visibleCount, setVisibleCount] = useState(VISIBLE_BATCH)
+
+  const ownSnapshots = useMemo(
+    () => bankSnapshots.filter((item) => item.bankId === collectionId).sort((a, b) => b.savedAt - a.savedAt),
+    [bankSnapshots, collectionId],
+  )
+
+  const rollback = async (snapshotId: string) => {
+    try {
+      await rollbackBankVersion(snapshotId)
+      setSaved(true)
+      setSaveError('')
+      // 回滚后草稿要跟着变，否则界面还停留在被覆盖前的内容。
+      const restored = useAppStore.getState().banks.find((item) => item.id === collectionId)
+      if (restored) {
+        setTitle(restored.title)
+        setExam(restored.exam)
+        setDescription(restored.description)
+        setDrafts(
+          restored.questions.map((question) => ({
+            type: question.type,
+            stem: question.stem,
+            options: [...question.options],
+            answer: [...question.answer],
+            explanation: question.explanation,
+            difficulty: question.difficulty,
+            tags: question.tags.join('、'),
+          })),
+        )
+      }
+    } catch (error) {
+      setSaveError(`回滚失败：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
 
   const issuesByQuestion = useMemo(() => {
     const map = new Map<number, ImportIssue[]>()
@@ -145,6 +182,14 @@ export function EditPage() {
     setSaving(true)
     setSaveError('')
     try {
+      // 保存前把「当前这份」压进历史：用户改错了可以回滚。
+      // 只有内容真的变了才存档，避免连续点保存产生一堆相同版本。
+      const changed =
+        bank.title !== (title.trim() || bank.title) ||
+        bank.exam !== (exam.trim() || bank.exam) ||
+        bank.description !== (description.trim() || bank.description) ||
+        JSON.stringify(bank.questions) !== JSON.stringify(questions)
+      if (changed) archiveBankVersion(bank)
       // 沿用原 ID 与 importedAt：错题本、收藏、练习记录的引用不断。
       // 必须 await：落库失败时不能显示「已保存」。
       await addBank({
@@ -188,6 +233,53 @@ export function EditPage() {
           只能改内容，不能增删或调序——题目编号被错题本引用，改了会串题。
         </p>
       </header>
+
+      {ownSnapshots.length > 0 ? (
+        <section className="edit-history">
+          <details>
+            <summary>
+              <strong>历史版本（{ownSnapshots.length}）</strong>
+              <span>每次保存前的旧内容都会自动存档，可随时回滚</span>
+            </summary>
+            <ul>
+              {ownSnapshots.map((snapshot) => (
+                <li key={snapshot.id}>
+                  <div>
+                    <strong className="mono">v{snapshot.revision}</strong>
+                    <span>{new Date(snapshot.savedAt).toLocaleString('zh-CN')}</span>
+                    <span className="edit-history-meta">
+                      {snapshot.bank.title} · {snapshot.bank.questions.length} 题
+                    </span>
+                  </div>
+                  <div className="edit-history-actions">
+                    <button
+                      className="button button-ghost button-sm"
+                      onClick={() => {
+                        if (
+                          window.confirm(
+                            `回滚到 v${snapshot.revision}？当前内容会先存为新的历史版本。`,
+                          )
+                        ) {
+                          void rollback(snapshot.id)
+                        }
+                      }}
+                    >
+                      <RotateCcw /> 回滚
+                    </button>
+                    <button
+                      className="button button-ghost button-sm"
+                      onClick={() => removeBankSnapshot(snapshot.id)}
+                      aria-label={`删除 v${snapshot.revision} 历史版本`}
+                    >
+                      <Trash2 />
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </details>
+        </section>
+      ) : null}
 
       <section className="edit-meta">
         <label>

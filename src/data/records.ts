@@ -107,6 +107,27 @@ export interface PendingSession {
   title: string
 }
 
+/**
+ * 题库的历史版本。
+ *
+ * 只存「被覆盖掉的旧版本」，不存当前版本——当前版本就是 banks 里的那份，
+ * 再存一遍纯属冗余。编辑题库时把旧内容压进这里，用户可回滚。
+ *
+ * 体积控制：快照含完整题目，体积随题库大小线性增长。每库最多保留
+ * 最近 N 份（见 BANK_SNAPSHOT_LIMIT），超出按时间淘汰最旧的。
+ */
+export interface BankSnapshot {
+  /** `{bankId}:{savedAt}`，同一毫秒同一库不会重复。 */
+  id: string
+  bankId: string
+  /** 存档时间（= 被替换前那份内容的「最后修改时间」上限）。 */
+  savedAt: number
+  /** 这次存档对应的版本序号，从 1 递增，方便界面显示。 */
+  revision: number
+  /** 存档时的完整题库内容。 */
+  bank: ImportedBank
+}
+
 export interface DataSnapshot {
   settings: AppSettings
   favorites: string[]
@@ -118,4 +139,6 @@ export interface DataSnapshot {
   papers: PaperRecord[]
   /** 未完成的会话；null 表示没有。 */
   pendingSession: PendingSession | null
+  /** 题库历史版本，按 bankId 分组保存在一张表里。 */
+  bankSnapshots: BankSnapshot[]
 }

@@ -129,7 +129,7 @@ cd android && "C:/Dev/gradle-8.14.3/gradle-8.14.3/bin/gradle" assembleDebug --no
 ```
 
 产物：`android/app/build/outputs/apk/debug/app-debug.apk`（约 4.4 MB），已复制到
-`artifacts/quizchest-<version>-debug.apk`（当前为 `quizchest-1.7.0-debug.apk`）。
+`artifacts/quizchest-<version>-debug.apk`（当前为 `quizchest-1.8.0-debug.apk`）。
 
 `app/build.gradle` 中的 `versionName` / `versionCode` 由 `scripts/sync-version.mjs`
 统一维护，`versionCode` 按 `major*1_000_000 + minor*1_000 + patch` 推导，
@@ -247,6 +247,14 @@ pnpm test:e2e      # Playwright：真实 Chromium 驱动关键链路（约 25 �
 CI 里两步都会执行。
 
 Web、桌面与安卓共用前端质量门禁，但 Web 验证不能替代原生端验证。桌面与安卓还需分别构建并在对应环境检查路由、WebView、系统返回键、状态栏及数据持久化等行为。
+
+### v1.8.0 验证记录
+
+| 端 | 产物 | 已核验 |
+| --- | --- | --- |
+| Windows 桌面（NSIS） | `QuizChest_1.8.0_x64-setup.exe` (2.96 MiB) | **真实 v2→v3 升级**：本机既有 v2 库（1 题库 / 1 题）在安装启动后 `schema_version` 2→3，`bank_snapshots` 表创建成功，题库与题目完整保留 |
+| Windows 桌面（MSI） | `QuizChest_1.8.0_x64_en-US.msi` (5.04 MiB) | 构建成功，未单独安装验证 |
+| Android（debug） | `quizchest-1.8.0-debug.apk` (4.4 MB) | `versionCode=1008000`；`verify-apk` 通过；Pixel 5 视口 4 条运行时 E2E 全通过 |
 
 ### v1.7.0 验证记录
 

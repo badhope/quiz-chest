@@ -7,6 +7,7 @@ import type {
   WrongEntry,
 } from '../data/records'
 import { emptySnapshot, toDaily, toWrongBook, type Repository } from './repository'
+import { BANK_SNAPSHOT_LIMIT } from './snapshotPolicy'
 import { createIndexedDbRepository } from './indexedDbRepository'
 import { createSqliteRepository, rebuildDatabase as rebuildSqlite, sqliteLocation } from './sqliteRepository'
 
@@ -84,6 +85,20 @@ export function createMemoryRepository(): Repository {
     },
     async setPendingSession(session) {
       snapshot.pendingSession = session ? { ...session } : null
+    },
+    async addBankSnapshot(entry) {
+      const sameBank = snapshot.bankSnapshots.filter((item) => item.bankId === entry.bankId)
+      const others = snapshot.bankSnapshots.filter((item) => item.bankId !== entry.bankId)
+      const kept = [...sameBank, entry]
+        .sort((a, b) => b.savedAt - a.savedAt)
+        .slice(0, BANK_SNAPSHOT_LIMIT)
+      snapshot.bankSnapshots = [...others, ...kept]
+    },
+    async removeBankSnapshot(snapshotId) {
+      snapshot.bankSnapshots = snapshot.bankSnapshots.filter((item) => item.id !== snapshotId)
+    },
+    async clearBankSnapshots(bankId) {
+      snapshot.bankSnapshots = snapshot.bankSnapshots.filter((item) => item.bankId !== bankId)
     },
     async setFavorite(questionId, favorite) {
       const set = new Set(snapshot.favorites)

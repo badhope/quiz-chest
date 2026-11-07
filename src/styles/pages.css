@@ -3752,3 +3752,67 @@
   line-height: 1.7;
   color: var(--ink-muted);
 }
+
+/* ===== 题库历史版本 ===== */
+
+.edit-history {
+  margin-bottom: 20px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md, 10px);
+  background: var(--paper-raised);
+}
+
+.edit-history summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.edit-history summary::-webkit-details-marker {
+  display: none;
+}
+
+.edit-history summary span {
+  font-size: 12.5px;
+  color: var(--ink-muted);
+}
+
+.edit-history ul {
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 10px;
+}
+
+.edit-history li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.edit-history li > div:first-child {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--ink-muted);
+}
+
+.edit-history-meta {
+  color: var(--ink);
+}
+
+.edit-history-actions {
+  display: flex;
+  gap: 8px;
+}

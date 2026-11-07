@@ -10,7 +10,11 @@ use tauri::{AppHandle, Manager, State};
 /// 由前端在启动页展示并提供重试与恢复入口。
 pub struct Db(pub Mutex<Option<Connection>>, pub Mutex<Option<String>>);
 
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
+
+/// 每个题库保留的历史版本数上限。与前端 src/services/snapshotPolicy.ts 保持一致；
+/// 两端都强制，任何一端漏掉都不会导致无限增长。
+const BANK_SNAPSHOT_LIMIT: i64 = 20;
 
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -117,6 +121,20 @@ pub struct PaperRecord {
   pub created_at: i64,
 }
 
+/// 题库历史版本。
+///
+/// `bank` 整条存 JSON 而不是拆成关系表：快照是「某一刻的完整副本」，
+/// 拆表后字段一改就要同时迁移两份结构，而且快照本就不需要被查询字段。
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct BankSnapshotRecord {
+  pub id: String,
+  pub bank_id: String,
+  pub saved_at: i64,
+  pub revision: i64,
+  pub bank: BankRecord,
+}
+
 #[derive(Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
@@ -131,6 +149,7 @@ pub struct Snapshot {
   /// 未完成会话：保持原样透传（前端定义的 JSON），Rust 侧不解释其结构。
   /// 用 serde_json::Value 而不是具体结构体，避免每次前端加字段都要改 Rust。
   pub pending_session: Option<serde_json::Value>,
+  pub bank_snapshots: Vec<BankSnapshotRecord>,
 }
 
 fn json<T: Serialize>(value: &T) -> String {
@@ -238,6 +257,7 @@ fn migrate(connection: &mut Connection) -> Result<(), String> {
     match step {
       1 => schema_v1(&tx)?,
       2 => schema_v2(&tx)?,
+      3 => schema_v3(&tx)?,
       other => return Err(format!("缺少 schema v{other} 的迁移步骤")),
     }
     tx.execute(
@@ -367,6 +387,23 @@ fn schema_v2(tx: &Transaction) -> Result<(), String> {
       .map_err(|error| format!("添加 option_images 列失败: {error}"))?;
   }
   Ok(())
+}
+
+/// v3：题库历史版本表。
+fn schema_v3(tx: &Transaction) -> Result<(), String> {
+  tx.execute_batch(
+    r#"
+    CREATE TABLE IF NOT EXISTS bank_snapshots (
+      id TEXT PRIMARY KEY,
+      bank_id TEXT NOT NULL,
+      saved_at INTEGER NOT NULL,
+      revision INTEGER NOT NULL,
+      bank TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_bank_snapshots_bank ON bank_snapshots(bank_id, saved_at DESC);
+    "#,
+  )
+  .map_err(|error| format!("创建题库快照表失败: {error}"))
 }
 
 fn setting(connection: &Connection, key: &str) -> Result<Option<String>, String> {
@@ -583,7 +620,35 @@ fn load_snapshot(connection: &Connection) -> Result<Snapshot, String> {
     pending_session: setting(connection, "pendingSession")?
       .filter(|value| !value.is_empty())
       .and_then(|value| serde_json::from_str(&value).ok()),
+    bank_snapshots: load_bank_snapshots(connection)?,
   })
+}
+
+fn load_bank_snapshots(connection: &Connection) -> Result<Vec<BankSnapshotRecord>, String> {
+  let mut statement = connection
+    .prepare("SELECT id, bank_id, saved_at, revision, bank FROM bank_snapshots ORDER BY saved_at DESC")
+    .map_err(|error| format!("读取题库快照失败: {error}"))?;
+  let rows = statement
+    .query_map([], |row| {
+      Ok((
+        row.get::<_, String>(0)?,
+        row.get::<_, String>(1)?,
+        row.get::<_, i64>(2)?,
+        row.get::<_, i64>(3)?,
+        row.get::<_, String>(4)?,
+      ))
+    })
+    .map_err(|error| format!("读取题库快照失败: {error}"))?;
+  let mut result = Vec::new();
+  for row in rows {
+    let (id, bank_id, saved_at, revision, bank_json) =
+      row.map_err(|error| format!("读取题库快照行失败: {error}"))?;
+    // 快照是历史副本，结构坏了就跳过而不是让整个应用打不开。
+    if let Ok(bank) = serde_json::from_str::<BankRecord>(&bank_json) {
+      result.push(BankSnapshotRecord { id, bank_id, saved_at, revision, bank });
+    }
+  }
+  Ok(result)
 }
 
 /// 打开成功时持有连接；失败时连接为空并带上错误信息。
@@ -670,7 +735,8 @@ fn replace_all(connection: &mut Connection, snapshot: &Snapshot) -> Result<(), S
   let tx = connection.transaction().map_err(|error| format!("开启事务失败: {error}"))?;
   tx.execute_batch(
     "DELETE FROM questions; DELETE FROM banks; DELETE FROM favorites; DELETE FROM wrong_book;
-     DELETE FROM history; DELETE FROM daily; DELETE FROM papers; DELETE FROM settings;",
+     DELETE FROM history; DELETE FROM daily; DELETE FROM papers; DELETE FROM settings;
+     DELETE FROM bank_snapshots;",
   )
   .map_err(|error| format!("清空旧数据失败: {error}"))?;
   save_settings_tx(&tx, &snapshot.settings)?;
@@ -716,6 +782,20 @@ fn replace_all(connection: &mut Connection, snapshot: &Snapshot) -> Result<(), S
       params![day.date, day.answered, day.correct],
     )
     .map_err(|error| format!("写入每日统计失败: {error}"))?;
+  }
+  for entry in &snapshot.bank_snapshots {
+    tx.execute(
+      "INSERT OR REPLACE INTO bank_snapshots(id, bank_id, saved_at, revision, bank)
+       VALUES(?1, ?2, ?3, ?4, ?5)",
+      params![
+        entry.id,
+        entry.bank_id,
+        entry.saved_at,
+        entry.revision,
+        serde_json::to_string(&entry.bank).unwrap_or_else(|_| "{}".into())
+      ],
+    )
+    .map_err(|error| format!("写入题库快照失败: {error}"))?;
   }
   for paper in &snapshot.papers {
     tx.execute(
@@ -839,6 +919,51 @@ pub fn db_set_pending_session(db: State<Db>, session: Option<serde_json::Value>)
   let connection = lock(&db)?;
   let payload = session.map(|value| value.to_string()).unwrap_or_default();
   set_setting(&connection, "pendingSession", &payload)
+}
+
+#[tauri::command]
+pub fn db_add_bank_snapshot(db: State<Db>, snapshot: BankSnapshotRecord) -> Result<(), String> {
+  let mut connection = lock(&db)?;
+  let tx = connection.transaction().map_err(|error| format!("开启事务失败: {error}"))?;
+  tx.execute(
+    "INSERT OR REPLACE INTO bank_snapshots(id, bank_id, saved_at, revision, bank)
+     VALUES(?1, ?2, ?3, ?4, ?5)",
+    params![
+      snapshot.id,
+      snapshot.bank_id,
+      snapshot.saved_at,
+      snapshot.revision,
+      serde_json::to_string(&snapshot.bank).unwrap_or_else(|_| "{}".into())
+    ],
+  )
+  .map_err(|error| format!("写入题库快照失败: {error}"))?;
+  // 上限在数据库侧强制：调用方漏了裁剪也不会让存储无限增长。
+  tx.execute(
+    "DELETE FROM bank_snapshots WHERE bank_id = ?1 AND id NOT IN (
+       SELECT id FROM bank_snapshots WHERE bank_id = ?1 ORDER BY saved_at DESC LIMIT ?2
+     )",
+    params![snapshot.bank_id, BANK_SNAPSHOT_LIMIT],
+  )
+  .map_err(|error| format!("裁剪题库快照失败: {error}"))?;
+  tx.commit().map_err(|error| format!("提交失败: {error}"))
+}
+
+#[tauri::command]
+pub fn db_remove_bank_snapshot(db: State<Db>, snapshot_id: String) -> Result<(), String> {
+  let connection = lock(&db)?;
+  connection
+    .execute("DELETE FROM bank_snapshots WHERE id = ?1", params![snapshot_id])
+    .map(|_| ())
+    .map_err(|error| format!("删除题库快照失败: {error}"))
+}
+
+#[tauri::command]
+pub fn db_clear_bank_snapshots(db: State<Db>, bank_id: String) -> Result<(), String> {
+  let connection = lock(&db)?;
+  connection
+    .execute("DELETE FROM bank_snapshots WHERE bank_id = ?1", params![bank_id])
+    .map(|_| ())
+    .map_err(|error| format!("清空题库快照失败: {error}"))
 }
 
 #[tauri::command]
@@ -1138,6 +1263,13 @@ mod tests {
         "answers": { "bank-1-1": [0] },
         "index": 0
       })),
+      bank_snapshots: vec![BankSnapshotRecord {
+        id: "bank:r1".into(),
+        bank_id: "bank".into(),
+        saved_at: 1000,
+        revision: 1,
+        bank: sample_bank("bank"),
+      }],
     };
     replace_all(&mut connection, &snapshot).unwrap();
     let loaded = load_snapshot(&connection).unwrap();
@@ -1154,6 +1286,10 @@ mod tests {
     let pending = loaded.pending_session.expect("pending session should round-trip");
     assert_eq!(pending["id"], "s1");
     assert_eq!(pending["answers"]["bank-1-1"][0], 0);
+    // 历史版本也要往返，否则「回滚」在重启后失效。
+    assert_eq!(loaded.bank_snapshots.len(), 1);
+    assert_eq!(loaded.bank_snapshots[0].revision, 1);
+    assert_eq!(loaded.bank_snapshots[0].bank.id, "bank");
   }
 
   #[test]
@@ -1242,6 +1378,39 @@ mod tests {
         option_images: vec![],
       }],
     }
+  }
+
+  #[test]
+  fn bank_snapshot_limit_is_enforced_in_the_database() {
+    // 前端的裁剪可能被绕过（例如直接调命令），数据库侧必须自己兜住上限，
+    // 否则每次编辑存一份完整题库，存储会无限膨胀。
+    let mut connection = memory();
+    for index in 0..(BANK_SNAPSHOT_LIMIT + 5) {
+      let tx = connection.transaction().unwrap();
+      tx.execute(
+        "INSERT OR REPLACE INTO bank_snapshots(id, bank_id, saved_at, revision, bank)
+         VALUES(?1, 'b', ?2, ?3, '{}')",
+        params![format!("b:{index}"), index as i64, index as i64],
+      )
+      .unwrap();
+      tx.execute(
+        "DELETE FROM bank_snapshots WHERE bank_id = ?1 AND id NOT IN (
+           SELECT id FROM bank_snapshots WHERE bank_id = ?1 ORDER BY saved_at DESC LIMIT ?2
+         )",
+        params!["b", BANK_SNAPSHOT_LIMIT],
+      )
+      .unwrap();
+      tx.commit().unwrap();
+    }
+    let count: i64 = connection
+      .query_row("SELECT COUNT(*) FROM bank_snapshots WHERE bank_id = 'b'", [], |row| row.get(0))
+      .unwrap();
+    assert_eq!(count, BANK_SNAPSHOT_LIMIT);
+    // 保留的应该是最新的那批
+    let newest: i64 = connection
+      .query_row("SELECT MAX(saved_at) FROM bank_snapshots", [], |row| row.get(0))
+      .unwrap();
+    assert_eq!(newest, BANK_SNAPSHOT_LIMIT + 4);
   }
 
   fn version_of(connection: &Connection) -> i64 {

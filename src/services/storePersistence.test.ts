@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { attachRepositoryForTest, useAppStore } from '../store/useAppStore'
+import { waitUntil } from '../test/waitFor'
 import { createMemoryRepository } from '../services/dataLayer'
 import type { Repository } from '../services/repository'
 import type { ImportedBank } from '../data/records'
@@ -86,8 +87,11 @@ describe('store 与数据库的联动', () => {
     useAppStore.getState().addBank(bank('written'))
     useAppStore.getState().toggleFavorite('q-1')
 
-    // 等待异步落库
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    // 等落库完成再断言：固定 0ms 延时在负载高时会假失败。
+    await waitUntil(async () => {
+      const snapshot = await repo.load()
+      return snapshot.banks.length === 1 && snapshot.favorites.length === 1
+    }, { label: '题库与收藏落库' })
 
     const persisted = await repo.load()
     expect(persisted.banks.map((item) => item.id)).toEqual(['written'])
@@ -155,7 +159,10 @@ describe('store 与数据库的联动', () => {
       finishedAt: 1000,
       dateKey: '2026-11-06',
     })
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    await waitUntil(async () => {
+      const snapshot = await repo.load()
+      return snapshot.wrongBook['bank-1-1']?.wrongCount === 2 && snapshot.daily['2026-11-06']?.answered === 4
+    }, { label: '错题与每日统计落库' })
 
     const persisted = await repo.load()
     expect(persisted.wrongBook['bank-1-1'].wrongCount).toBe(2)

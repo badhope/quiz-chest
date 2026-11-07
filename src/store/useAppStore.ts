@@ -5,6 +5,7 @@ import type {
   DailyStat,
   HistoryEntry,
   ImportedBank,
+  BankSnapshot,
   PaperRecord,
   PendingSession,
   WrongEntry,
@@ -13,6 +14,7 @@ import { DEFAULT_SETTINGS, emptySnapshot } from '../services/repository'
 import { getRepository, setRepositoryForTest } from '../services/dataLayer'
 import type { Repository } from '../services/repository'
 import { resilientStorage } from '../lib/storage'
+import { BANK_SNAPSHOT_LIMIT } from '../services/snapshotPolicy'
 
 export type {
   AppSettings,
@@ -40,6 +42,8 @@ interface AppState {
   papers: PaperRecord[]
   /** 未完成的练习；有值时首页与题库页可提示「继续上次」。 */
   pendingSession: PendingSession | null
+  /** 题库历史版本，按 bankId 过滤使用。 */
+  bankSnapshots: BankSnapshot[]
   hydration: HydrationStatus
   hydrationError: string | null
   persistenceError: string | null
@@ -60,6 +64,11 @@ interface AppState {
   setLastCollection: (collectionId: string) => void
   savePendingSession: (session: PendingSession) => void
   clearPendingSession: () => void
+  /** 编辑题库前把旧版本压进历史；返回新建的快照（含 revision）。 */
+  archiveBankVersion: (bank: ImportedBank) => BankSnapshot | null
+  /** 回滚到某个历史版本：当前版本会先被存档，不会丢。 */
+  rollbackBankVersion: (snapshotId: string) => Promise<void>
+  removeBankSnapshot: (snapshotId: string) => void
   /**
    * 返回 Promise 的操作是「用户会看到保存结果」的那几个。
    * 界面必须 await 后再提示成功，落库失败要能报出来。
@@ -135,6 +144,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
   banksVersion: 0,
   papers: [],
   pendingSession: null,
+  bankSnapshots: [],
   hydration: 'idle',
   hydrationError: null,
   persistenceError: null,
@@ -265,6 +275,52 @@ export const useAppStore = create<AppState>()((set, get) => ({
     persist((repo) => repo.setPendingSession(null))
   },
 
+  archiveBankVersion: (bank) => {
+    const savedAt = Date.now()
+    const sameBank = get().bankSnapshots.filter((item) => item.bankId === bank.id)
+    const revision = sameBank.length === 0 ? 1 : Math.max(...sameBank.map((item) => item.revision)) + 1
+    // ID 用 revision 而不是时间戳：同一毫秒内的两次存档（改完立刻点保存、
+    // 或回滚时先存档再写入）时间戳相同，用时间戳会让后一份覆盖前一份。
+    // revision 在同一题库内单调递增，天然唯一。
+    const snapshot: BankSnapshot = {
+      id: `${bank.id}:r${revision}`,
+      bankId: bank.id,
+      savedAt,
+      revision,
+      // 深拷贝：后续编辑会生成新对象，但题目数组可能被复用，不拷贝会串改历史。
+      bank: structuredClone(bank),
+    }
+    set((state) => {
+      const others = state.bankSnapshots.filter((item) => item.bankId !== bank.id)
+      const kept = [...state.bankSnapshots.filter((item) => item.bankId === bank.id), snapshot]
+        .sort((a, b) => b.savedAt - a.savedAt)
+        .slice(0, BANK_SNAPSHOT_LIMIT)
+      return { bankSnapshots: [...others, ...kept] }
+    })
+    persist((repo) => repo.addBankSnapshot(snapshot))
+    return snapshot
+  },
+
+  rollbackBankVersion: async (snapshotId) => {
+    const snapshot = get().bankSnapshots.find((item) => item.id === snapshotId)
+    if (!snapshot) return
+    const current = get().banks.find((item) => item.id === snapshot.bankId)
+    // 先把当前版本存档：回滚本身也是一次「覆盖」，用户可能滚错了还要回来。
+    if (current) get().archiveBankVersion(current)
+    await get().addBank(structuredClone(snapshot.bank))
+    set((state) => ({
+      bankSnapshots: state.bankSnapshots.filter((item) => item.id !== snapshotId),
+    }))
+    persist((repo) => repo.removeBankSnapshot(snapshotId))
+  },
+
+  removeBankSnapshot: (snapshotId) => {
+    set((state) => ({
+      bankSnapshots: state.bankSnapshots.filter((item) => item.id !== snapshotId),
+    }))
+    persist((repo) => repo.removeBankSnapshot(snapshotId))
+  },
+
   addBank: (bank) => {
     set((state) => ({
       banks: [...state.banks.filter((item) => item.id !== bank.id), bank],
@@ -291,6 +347,11 @@ export const useAppStore = create<AppState>()((set, get) => ({
       }
     })
     persist((repo) => repo.deleteBank(bankId))
+    // 题库没了，它的历史版本也没有意义，留着只占空间。
+    set((state) => ({
+      bankSnapshots: state.bankSnapshots.filter((item) => item.bankId !== bankId),
+    }))
+    persist((repo) => repo.clearBankSnapshots(bankId))
   },
 
   addPaper: (paper) => {
@@ -342,6 +403,8 @@ export const useAppStore = create<AppState>()((set, get) => ({
       banks: data.banks,
       papers: data.papers,
       pendingSession: null,
+      // 备份恢复保留本机已有的历史版本：它们是本机资产，与备份内容无关。
+      bankSnapshots: get().bankSnapshots,
     }
     return persist((repo) => repo.replaceAll(next), { rethrow: true })
   },
@@ -384,6 +447,7 @@ async function migrateLegacyStorage(
       papers: legacy.papers ?? [],
       // 旧版没有会话续做，迁移时一律视为没有未完成会话。
       pendingSession: null,
+      bankSnapshots: [],
     }
     await repository.replaceAll(merged)
     resilientStorage.removeItem(LEGACY_STORAGE_KEY)

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { attachRepositoryForTest, useAppStore } from '../store/useAppStore'
+import { waitUntil } from '../test/waitFor'
 import { createMemoryRepository } from '../services/dataLayer'
 import type { PendingSession } from '../data/records'
 
@@ -49,7 +50,10 @@ describe('未完成会话（断点续做）', () => {
     await useAppStore.getState().hydrate()
 
     useAppStore.getState().savePendingSession(session())
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    // 等落库完成再断言，固定 0ms 延时在负载高时会假失败。
+    await waitUntil(async () => (await repo.load()).pendingSession !== null, {
+      label: '会话落库',
+    })
 
     // 直接查数据库，证明不是只在内存里
     const persisted = await repo.load()
@@ -69,14 +73,15 @@ describe('未完成会话（断点续做）', () => {
     await useAppStore.getState().hydrate()
 
     useAppStore.getState().savePendingSession(session())
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(useAppStore.getState().pendingSession).not.toBeNull()
+    await waitUntil(async () => (await repo.load()).pendingSession !== null, {
+      label: '会话落库',
+    })
 
     useAppStore.getState().clearPendingSession()
-    await new Promise((resolve) => setTimeout(resolve, 0))
-
+    await waitUntil(async () => (await repo.load()).pendingSession === null, {
+      label: '会话清除',
+    })
     expect(useAppStore.getState().pendingSession).toBeNull()
-    expect((await repo.load()).pendingSession).toBeNull()
   })
 
   it('重置学习数据会一并清掉未完成会话', async () => {
@@ -84,12 +89,14 @@ describe('未完成会话（断点续做）', () => {
     attachRepositoryForTest(repo)
     await useAppStore.getState().hydrate()
     useAppStore.getState().savePendingSession(session())
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    await waitUntil(async () => (await repo.load()).pendingSession !== null, {
+      label: '会话落库',
+    })
 
     useAppStore.getState().resetProgress()
-    await new Promise((resolve) => setTimeout(resolve, 0))
-
-    expect((await repo.load()).pendingSession).toBeNull()
+    await waitUntil(async () => (await repo.load()).pendingSession === null, {
+      label: '重置清会话',
+    })
   })
 
   it('备份恢复不会带回旧机器的半截进度', async () => {
@@ -108,9 +115,9 @@ describe('未完成会话（断点续做）', () => {
       banks: [],
       papers: [],
     })
-    await new Promise((resolve) => setTimeout(resolve, 0))
-
+    await waitUntil(async () => (await repo.load()).pendingSession === null, {
+      label: '恢复备份清会话',
+    })
     expect(useAppStore.getState().pendingSession).toBeNull()
-    expect((await repo.load()).pendingSession).toBeNull()
   })
 })

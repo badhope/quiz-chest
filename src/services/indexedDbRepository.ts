@@ -1,5 +1,6 @@
 import type {
   AppSettings,
+  BankSnapshot,
   DataSnapshot,
   HistoryEntry,
   ImportedBank,
@@ -8,6 +9,7 @@ import type {
   WrongEntry,
 } from '../data/records'
 import { normalizeSnapshot, type Repository } from './repository'
+import { BANK_SNAPSHOT_LIMIT } from './snapshotPolicy'
 
 /**
  * 浏览器仓储：IndexedDB。
@@ -32,6 +34,7 @@ export const STORES = {
   history: 'history',
   daily: 'daily',
   papers: 'papers',
+  bankSnapshots: 'bankSnapshots',
 } as const
 
 function openDatabase(): Promise<IDBDatabase> {
@@ -58,6 +61,9 @@ function openDatabase(): Promise<IDBDatabase> {
       }
       if (!database.objectStoreNames.contains(STORES.papers)) {
         database.createObjectStore(STORES.papers, { keyPath: 'id' })
+      }
+      if (!database.objectStoreNames.contains(STORES.bankSnapshots)) {
+        database.createObjectStore(STORES.bankSnapshots, { keyPath: 'id' })
       }
     }
     request.onsuccess = () => resolve(request.result)
@@ -137,7 +143,7 @@ export function createIndexedDbRepository(): Repository {
 
     async load(): Promise<DataSnapshot> {
       const db = await database()
-      const [settings, favorites, wrong, history, daily, papers, banks, lastCollectionId, pendingSession] =
+      const [settings, favorites, wrong, history, daily, papers, banks, lastCollectionId, pendingSession, bankSnapshots] =
         await Promise.all([
           settingsOf(db),
           getAll<{ questionId: string }>(db, STORES.favorites),
@@ -148,6 +154,7 @@ export function createIndexedDbRepository(): Repository {
           getAll<ImportedBank>(db, STORES.banks),
           readMeta<string | null>(db, 'lastCollectionId'),
           readMeta<PendingSession | null>(db, 'pendingSession'),
+          getAll<BankSnapshot>(db, STORES.bankSnapshots),
         ])
       const sortedHistory = [...history].sort((a, b) => b.finishedAt - a.finishedAt).slice(0, 100)
       return normalizeSnapshot({
@@ -162,6 +169,7 @@ export function createIndexedDbRepository(): Repository {
         banks: banks.sort((a, b) => b.importedAt - a.importedAt),
         papers: papers.sort((a, b) => b.createdAt - a.createdAt).slice(0, 20),
         pendingSession: pendingSession ?? null,
+        bankSnapshots,
       })
     },
 
@@ -178,6 +186,29 @@ export function createIndexedDbRepository(): Repository {
     async setPendingSession(session: PendingSession | null): Promise<void> {
       const db = await database()
       await writeMeta(db, [{ key: 'pendingSession', value: session }])
+    },
+
+    async addBankSnapshot(entry: BankSnapshot): Promise<void> {
+      const db = await database()
+      await putAll(db, STORES.bankSnapshots, [entry])
+      await trimBankSnapshots(db, entry.bankId, BANK_SNAPSHOT_LIMIT)
+    },
+
+    async removeBankSnapshot(snapshotId: string): Promise<void> {
+      const db = await database()
+      const tx = db.transaction(STORES.bankSnapshots, 'readwrite')
+      tx.objectStore(STORES.bankSnapshots).delete(snapshotId)
+      await transactionDone(tx)
+    },
+
+    async clearBankSnapshots(bankId: string): Promise<void> {
+      const db = await database()
+      const all = await getAll<BankSnapshot>(db, STORES.bankSnapshots)
+      const stale = all.filter((item) => item.bankId === bankId)
+      if (stale.length === 0) return
+      const tx = db.transaction(STORES.bankSnapshots, 'readwrite')
+      for (const item of stale) tx.objectStore(STORES.bankSnapshots).delete(item.id)
+      await transactionDone(tx)
     },
 
     async setFavorite(questionId: string, favorite: boolean): Promise<void> {
@@ -312,6 +343,9 @@ export function createIndexedDbRepository(): Repository {
       for (const entry of Object.values(snapshot.daily)) tx.objectStore(STORES.daily).put(entry)
       for (const bank of snapshot.banks) tx.objectStore(STORES.banks).put(bank)
       for (const paper of snapshot.papers) tx.objectStore(STORES.papers).put(paper)
+      for (const entry of snapshot.bankSnapshots) {
+        tx.objectStore(STORES.bankSnapshots).put(entry)
+      }
       await transactionDone(tx)
     },
 
@@ -339,5 +373,20 @@ async function trimPapers(database: IDBDatabase, keep: number): Promise<void> {
   const stale = all.sort((a, b) => b.createdAt - a.createdAt).slice(keep)
   const tx = database.transaction(STORES.papers, 'readwrite')
   for (const paper of stale) tx.objectStore(STORES.papers).delete(paper.id)
+  await transactionDone(tx)
+}
+
+
+async function trimBankSnapshots(
+  database: IDBDatabase,
+  bankId: string,
+  limit: number,
+): Promise<void> {
+  const all = await getAll<BankSnapshot>(database, STORES.bankSnapshots)
+  const sameBank = all.filter((item) => item.bankId === bankId)
+  if (sameBank.length <= limit) return
+  const stale = sameBank.sort((a, b) => b.savedAt - a.savedAt).slice(limit)
+  const tx = database.transaction(STORES.bankSnapshots, 'readwrite')
+  for (const item of stale) tx.objectStore(STORES.bankSnapshots).delete(item.id)
   await transactionDone(tx)
 }

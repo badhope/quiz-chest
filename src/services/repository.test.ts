@@ -180,6 +180,7 @@ describe('IndexedDB 仓储', () => {
       banks: [bank('bank-a', 2)],
       papers: [paper],
       pendingSession: null,
+      bankSnapshots: [],
     })
     await repo.replaceAll(next)
     const snapshot = await repo.load()

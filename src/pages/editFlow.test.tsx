@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { attachRepositoryForTest, useAppStore } from '../store/useAppStore'
+import { waitUntil } from '../test/waitFor'
 import { createMemoryRepository } from '../services/dataLayer'
 import type { ImportedBank } from '../data/records'
 
@@ -55,7 +56,9 @@ describe('题库编辑（经 store 落库）', () => {
     useAppStore.getState().addBank(bank('edit-1'))
     // 造一条错题，锁住题目 ID 的引用关系
     useAppStore.getState().recordWrong({ questionId: 'edit-1-2', collectionId: 'edit-1', lastSelection: [0] })
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    await waitUntil(() => Object.keys(useAppStore.getState().wrongBook).length === 1, {
+      label: '错题写入',
+    })
 
     // 编辑器保存 = 同 ID 整库 upsert：题目数量与顺序保持，仅内容更新
     const original = useAppStore.getState().banks.find((item) => item.id === 'edit-1')!
@@ -67,7 +70,10 @@ describe('题库编辑（经 store 落库）', () => {
           : question,
       ),
     })
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    await waitUntil(
+      () => useAppStore.getState().banks[0]?.questions[0]?.stem === '改过的题干',
+      { label: '题库更新' },
+    )
 
     const state = useAppStore.getState()
     expect(state.banks[0].questions[0].stem).toBe('改过的题干')

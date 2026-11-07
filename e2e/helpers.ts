@@ -16,6 +16,7 @@ export async function readStores(page: {
   daily: Record<string, DailyStat>
   papers: PaperRecord[]
   pendingSession: import('../src/data/records').PendingSession | null
+  bankSnapshots: import('../src/data/records').BankSnapshot[]
   settings: DataSnapshot['settings']
 }> {
   return page.evaluate(async () => {
@@ -44,6 +45,7 @@ export async function readStores(page: {
       favorites: await getAll<{ questionId: string }>('favorites'),
       papers: await getAll<PaperRecord>('papers'),
       pendingSession: (pendingRecord?.value ?? null) as import('../src/data/records').PendingSession | null,
+      bankSnapshots: await getAll<import('../src/data/records').BankSnapshot>('bankSnapshots'),
       daily: Object.fromEntries(dailyList.map((entry) => [entry.date, entry])),
       settings: settings ?? {
         theme: 'light',

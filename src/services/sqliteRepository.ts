@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import type {
   AppSettings,
+  BankSnapshot,
   DataSnapshot,
   HistoryEntry,
   ImportedBank,
@@ -49,6 +50,18 @@ export function createSqliteRepository(): Repository {
       // 未完成会话整条存进 meta 表（JSON）。不做拆表：它只有一份、
       // 只在开始/推进/结束时整体覆盖，拆成关系表只会增加迁移负担。
       await call('db_set_pending_session', { session })
+    },
+
+    async addBankSnapshot(entry: BankSnapshot): Promise<void> {
+      await call('db_add_bank_snapshot', { snapshot: entry })
+    },
+
+    async removeBankSnapshot(snapshotId: string): Promise<void> {
+      await call('db_remove_bank_snapshot', { snapshotId })
+    },
+
+    async clearBankSnapshots(bankId: string): Promise<void> {
+      await call('db_clear_bank_snapshots', { bankId })
     },
 
     async setFavorite(questionId: string, favorite: boolean): Promise<void> {

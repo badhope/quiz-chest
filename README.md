@@ -24,6 +24,7 @@ fully functional practice bank in under a second, and everything stays on your m
 | **A complete practice loop** | Single choice, multiple choice and true/false. Instant feedback in practice mode, countdown and auto-submit in exam mode. |
 | **Nothing you get wrong is lost** | Mistakes auto-collect into a wrong-book; answering correctly in review mode removes them. |
 | **Edit what you imported** | Fix a typo without re-importing: stems, options, answers and explanations are editable in place; question IDs stay stable so wrong-book references never break. |
+| **Undo a bad edit** | Every save archives the previous version first. Roll back to any of the last 20 revisions; a rollback itself is reversible. |
 | **Pick up where you stopped** | Progress is written to the database as you answer. Close the app mid-session and the home screen offers to resume exactly where you left off. |
 | **Questions can have images** | Diagram, geometry and reading-comprehension questions work: import a stem image or per-option images (URL or embedded data URI). |
 | **Numbers that mean something** | Streaks, accuracy trend, per-domain distribution and a 7-day volume chart. |
