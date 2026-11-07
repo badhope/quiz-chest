@@ -30,6 +30,9 @@ const TYPE_LABEL: Record<QuestionType, string> = {
   judge: '判断',
 }
 
+/** 编辑器分批渲染的步长。 */
+const VISIBLE_BATCH = 50
+
 export function EditPage() {
   const { collectionId = '' } = useParams()
   const bank = useAppStore((state) => state.banks.find((item) => item.id === collectionId))
@@ -51,6 +54,10 @@ export function EditPage() {
     })),
   )
   const [saved, setSaved] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState('')
+  // 一次渲染多少题。每题有 6~12 个输入控件，全量渲染上千题会明显卡顿。
+  const [visibleCount, setVisibleCount] = useState(VISIBLE_BATCH)
 
   const issuesByQuestion = useMemo(() => {
     const map = new Map<number, ImportIssue[]>()
@@ -127,7 +134,7 @@ export function EditPage() {
     })
   }
 
-  const save = () => {
+  const save = async () => {
     if (!canSave) return
     const issues: ImportIssue[] = []
     const questions = drafts.map((draft, index) => {
@@ -135,22 +142,34 @@ export function EditPage() {
       if (!seed) throw new Error(`第 ${index + 1} 题校验失败`)
       return seed
     })
-    // 沿用原 ID 与 importedAt：错题本、收藏、练习记录的引用不断。
-    addBank({
-      id: bank.id,
-      title: title.trim() || bank.title,
-      subtitle: bank.subtitle,
-      description: description.trim() || bank.description,
-      exam: exam.trim() || title.trim() || bank.exam,
-      icon: bank.icon,
-      accent: bank.accent,
-      level: bank.level,
-      durationMin: bank.durationMin,
-      tags: bank.tags,
-      importedAt: bank.importedAt,
-      questions,
-    })
-    setSaved(true)
+    setSaving(true)
+    setSaveError('')
+    try {
+      // 沿用原 ID 与 importedAt：错题本、收藏、练习记录的引用不断。
+      // 必须 await：落库失败时不能显示「已保存」。
+      await addBank({
+        id: bank.id,
+        title: title.trim() || bank.title,
+        subtitle: bank.subtitle,
+        description: description.trim() || bank.description,
+        exam: exam.trim() || title.trim() || bank.exam,
+        icon: bank.icon,
+        accent: bank.accent,
+        level: bank.level,
+        durationMin: bank.durationMin,
+        tags: bank.tags,
+        importedAt: bank.importedAt,
+        questions,
+      })
+      setSaved(true)
+    } catch (error) {
+      setSaved(false)
+      setSaveError(
+        `保存失败：${error instanceof Error ? error.message : String(error)}。改动仍在界面上，可重试。`,
+      )
+    } finally {
+      setSaving(false)
+    }
   }
 
   void banksVersion
@@ -185,7 +204,27 @@ export function EditPage() {
         </label>
       </section>
 
-      {drafts.map((draft, index) => {
+      {drafts.length > VISIBLE_BATCH ? (
+        <section className="edit-batch">
+          <div>
+            <strong>共 {drafts.length} 题，当前显示前 {visibleCount} 题</strong>
+            <p>
+              一次渲染全部题目会让浏览器卡住（每题有多个输入控件）。分批显示不影响保存：
+              保存时处理的是全部 {drafts.length} 题。
+            </p>
+          </div>
+          {visibleCount < drafts.length ? (
+            <button
+              className="button button-ghost button-sm"
+              onClick={() => setVisibleCount((value) => Math.min(drafts.length, value + VISIBLE_BATCH))}
+            >
+              再显示 {Math.min(VISIBLE_BATCH, drafts.length - visibleCount)} 题
+            </button>
+          ) : null}
+        </section>
+      ) : null}
+
+      {drafts.slice(0, visibleCount).map((draft, index) => {
         const issues = issuesByQuestion.get(index) ?? []
         return (
           <section key={index} className={`edit-question${issues.length > 0 ? ' has-error' : ''}`}>
@@ -285,10 +324,19 @@ export function EditPage() {
             </span>
           )}
         </div>
-        <button className="button button-primary" disabled={!canSave} onClick={save}>
-          <Save /> 保存修改
+        <button
+          className="button button-primary"
+          disabled={!canSave || saving}
+          onClick={() => void save()}
+        >
+          <Save /> {saving ? '正在保存…' : '保存修改'}
         </button>
       </div>
+      {saveError ? (
+        <p className="edit-error" role="alert">
+          <CircleX /> {saveError}
+        </p>
+      ) : null}
       {saved ? (
         <p className="edit-saved" role="status">
           <Badge tone="success">已保存，题库内容与编号均已更新</Badge>

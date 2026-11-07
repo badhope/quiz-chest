@@ -55,6 +55,7 @@ describe('store 与数据库的联动', () => {
 
   afterEach(() => {
     attachRepositoryForTest(null)
+    reset()
   })
 
   it('hydrate 从数据库把状态读进内存', async () => {
@@ -103,8 +104,9 @@ describe('store 与数据库的联动', () => {
     attachRepositoryForTest(failing)
     await useAppStore.getState().hydrate()
 
-    useAppStore.getState().addBank(bank('x'))
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    // addBank 会 reject（详见 editFlow.test 的语义测试）；这里断言的是
+    // 「即使调用方忽略返回值，错误也会进 persistenceError」，所以要吞掉 rejection。
+    await useAppStore.getState().addBank(bank('x')).catch(() => {})
 
     expect(useAppStore.getState().persistenceError).toContain('磁盘已满')
     // 内存态仍然更新，界面不会因为落库失败而回滚

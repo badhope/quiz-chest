@@ -52,5 +52,21 @@ if (!failed) {
   }
 }
 
+// 依赖审计：运行时依赖出现 high/critical 即失败。
+// 网络不可用时明确跳过并打印原因，不假装通过。
+if (!failed && process.env.SKIP_AUDIT !== '1') {
+  process.stdout.write('\n=== audit ===\n')
+  const result = spawnSync('node', ['scripts/audit-deps.mjs', '--strict'], {
+    stdio: 'inherit',
+    shell: true,
+  })
+  if (result.status === 2) {
+    process.stdout.write('\n=== audit (skipped: registry unavailable) ===\n')
+  } else if (result.status !== 0) {
+    failed = true
+    process.stdout.write(`\naudit FAILED (exit ${result.status})\n`)
+  }
+}
+
 if (failed) process.exit(1)
 process.stdout.write('\nAll checks passed.\n')

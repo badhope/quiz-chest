@@ -15,6 +15,15 @@ import {
 } from '../lib/backup'
 import { ArrowRight, Download, Menu, Settings, Sun, Moon, RotateCcw, Upload } from '../components/ui/icons'
 
+/**
+ * 备份恢复的单文件体积上限。
+ *
+ * 备份是纯文本 JSON，`readAsText` 会整体读入内存再 `JSON.parse`，
+ * 没有上限时一个误选的巨型文件会让页面直接卡死。
+ * 50MB 对应的题库量（约数十万题）远超单机应用的实际使用范围。
+ */
+const MAX_BACKUP_BYTES = 50 * 1024 * 1024
+
 export function SettingsPage() {
   const settings = useAppStore((state) => state.settings)
   const setTheme = useAppStore((state) => state.setTheme)
@@ -35,6 +44,7 @@ export function SettingsPage() {
 
   const backupInputRef = useRef<HTMLInputElement>(null)
   const [backupMessage, setBackupMessage] = useState('')
+  const [restoring, setRestoring] = useState(false)
 
   const onExportBackup = () => {
     const payload = buildBackup({
@@ -53,12 +63,20 @@ export function SettingsPage() {
 
   const onRestoreBackup = (file: File | undefined) => {
     if (!file) return
+    if (file.size > MAX_BACKUP_BYTES) {
+      setBackupMessage(
+        `备份文件过大（${(file.size / 1024 / 1024).toFixed(1)} MB），单次恢复上限 ${MAX_BACKUP_BYTES / 1024 / 1024} MB。`,
+      )
+      return
+    }
+    setRestoring(true)
     const reader = new FileReader()
-    reader.onload = () => {
+    reader.onload = async () => {
       const raw = String(reader.result ?? '')
       const result = parseBackup(raw)
       if (!result.payload) {
         setBackupMessage(`恢复失败：${result.error}`)
+        setRestoring(false)
         return
       }
       const { data } = result.payload
@@ -68,12 +86,25 @@ export function SettingsPage() {
           `将用备份覆盖本机数据（${summary}）。当前数据会被替换且无法撤销，确定继续？`,
         )
       ) {
+        setRestoring(false)
         return
       }
-      restoreBackup(data)
-      setBackupMessage(`恢复成功：${summary}。`)
+      try {
+        // await：落库失败时必须报失败，不能显示「恢复成功」。
+        await restoreBackup(data)
+        setBackupMessage(`恢复成功：${summary}。`)
+      } catch (error) {
+        setBackupMessage(
+          `恢复失败：${error instanceof Error ? error.message : String(error)}。原数据未被替换，可重试。`,
+        )
+      } finally {
+        setRestoring(false)
+      }
     }
-    reader.onerror = () => setBackupMessage('读取备份文件失败，请重试。')
+    reader.onerror = () => {
+      setBackupMessage('读取备份文件失败，请重试。')
+      setRestoring(false)
+    }
     reader.readAsText(file, 'utf-8')
   }
 
@@ -300,9 +331,10 @@ export function SettingsPage() {
             </button>
             <button
               className="button button-ghost button-sm"
+              disabled={restoring}
               onClick={() => backupInputRef.current?.click()}
             >
-              <Upload /> 恢复备份
+              <Upload /> {restoring ? '正在恢复…' : '恢复备份'}
             </button>
             <input
               ref={backupInputRef}

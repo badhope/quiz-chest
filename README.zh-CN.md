@@ -129,14 +129,16 @@ src/
 ## 质量门禁
 
 ```bash
-pnpm check        # 版本 → 类型 → lint → 单测 → 构建 → cargo test
+pnpm check        # 版本 → 类型 → lint → 单测 → 构建 → cargo test → 依赖审计
 pnpm test:e2e     # Playwright，真实浏览器，关键链路
 pnpm test:e2e:apk # Playwright 跑在 APK 真实资源上，Pixel 5 视口
 ```
 
 `pnpm check` 覆盖题库完整性、判分、会话统计、策略配题、导入导出往返、CSV 导出、
 两个数据层驱动、store 落库、对话框焦点管理与练习组件行为；末尾还会跑
-`cargo test` 验证 Rust 数据层（无 cargo 的环境会明确跳过并打印原因）。
+`cargo test` 验证 Rust 数据层（无 cargo 的环境会明确跳过并打印原因），
+以及 `scripts/audit-deps.mjs`——运行时依赖出现 high/critical 漏洞即失败，
+仅构建期的工具链告警单独列出，因为它们不会进入交付产物。
 
 `pnpm test:e2e` 用真实 Chromium 驱动 dev server，验证单测覆盖不到的链路：
 导入的题库刷新后仍从 IndexedDB 读得到、答错进错题本而答对不进、交卷生成记录、

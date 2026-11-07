@@ -6,6 +6,46 @@
 版本号唯一来源是 `package.json`，由 `node scripts/sync-version.mjs set <version>`
 传播到 Tauri、Cargo 与 Android 构建清单。发布流程见 [docs/RELEASING.md](docs/RELEASING.md)。
 
+## [1.6.0] - 2026-11-07
+
+企业级收口：把「看起来能用」的地方补成「失败也说得清」。
+
+### Security
+
+- **移除 xlsx（SheetJS）。** npm 上的 `xlsx` 停在 0.18.5，带 2 个 high 漏洞
+  （原型污染 GHSA-4r6h-8v6p-xvw6、ReDoS GHSA-5pgg-2g8v-p4x9），修复版只在
+  SheetJS 自家 CDN 发布，进不了正常依赖链。改为 `fflate`（8KB、零依赖、无已知
+  漏洞）+ 自写极简 xlsx 读取器（`src/services/xlsxReader.ts`）：解 zip、读
+  sharedStrings 与 sheet1 的 XML。题库导入只需要行列文本，不需要公式重算、
+  日期格式、合并单元格
+- 新增 `scripts/audit-deps.mjs` 并接入 `pnpm check`：本机 registry 指向 npmmirror，
+  没有 npm 的 audit 端点，`pnpm audit` 默认直接报错；脚本显式走官方 registry，
+  并区分运行时依赖与仅构建期依赖，运行时出现 high/critical 即失败
+- 运行时依赖漏洞：0。仅构建期（vite-plugin-pwa / typescript-eslint 的传递依赖）
+  剩 2 moderate + 1 low，无可用升级路径，已记录
+
+### Fixed
+
+- **保存结果谎报成功。** `persist()` 原本是即发即忘：编辑器点「保存修改」、
+  设置页点「恢复备份」时，界面在落库完成前就显示「已保存/恢复成功」，
+  磁盘满或权限不足时会误报。现在这两个操作 `await` 落库结果，失败显示
+  具体原因并保留界面上的改动可重试
+- **未处理的 Promise rejection。** 上一条改动的中间版本让 `persist` 对所有
+  写操作 reject，导致 40 条 `Uncaught (in promise)` 刷满控制台（收藏、改主题
+  这些即发即忘的调用点没人 await）。现在默认不 reject、只写 `persistenceError`，
+  只有用户明确等待结果的两个操作 `rethrow`。测试里 `Errors` 从 40 降到 0
+- 编辑器一次渲染全部题目：1000 题时有上万个输入控件，页面会卡死。
+  改为分批渲染（每批 50 题，可继续加载），保存仍然处理全部题目
+- 备份恢复缺少文件体积上限：`readAsText` + `JSON.parse` 整体读入内存，
+  误选巨型文件会卡死。加 50MB 上限并给出明确提示
+
+### Added
+
+- xlsx 读取器 11 项测试（真实 zip 结构、XML 实体解码、空白行跳过、
+  非 zip 字节、缺工作表、端到端导入）
+- 保存语义 2 项测试：落库失败必须 reject、数据层未就绪必须 reject
+  （把 `persist` 改回即发即忘时这两条会失败，已反证）
+
 ## [1.5.0] - 2026-11-07
 
 ### Added

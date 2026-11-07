@@ -1,6 +1,6 @@
 [package]
 name = "tiyu-desktop"
-version = "1.5.0"
+version = "1.6.0"
 description = "题匣 · QuizChest desktop application"
 authors = ["QuizChest"]
 license = "MIT"

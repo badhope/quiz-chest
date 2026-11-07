@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 import { readStores as readStoresFromPage } from './helpers'
+import { buildXlsx } from './xlsxFixture'
 
 /**
  * 关键路径 E2E。
@@ -267,14 +268,10 @@ test('编辑题库：改题干后保存，数据库同步且 ID 不变', async (
 })
 
 test('Excel(.xlsx) 文件可直接导入', async ({ page }) => {
-  const XLSX = await import('xlsx')
-  const sheet = XLSX.utils.aoa_to_sheet([
+  const bytes = buildXlsx([
     ['title', 'stem', 'optionA', 'optionB', 'optionC', 'optionD', 'answer', 'explanation', 'type'],
     ['Excel 上传卷', '水的化学式是什么', 'H2O', 'CO2', 'O2', 'NaCl', 'A', '水由两个氢一个氧组成', 'single'],
   ])
-  const book = XLSX.utils.book_new()
-  XLSX.utils.book_append_sheet(book, sheet, 'Sheet1')
-  const bytes = XLSX.write(book, { type: 'buffer', bookType: 'xlsx' }) as Buffer
 
   await page.goto('/import')
   await page.setInputFiles('input[type="file"]', {

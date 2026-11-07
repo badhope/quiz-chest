@@ -143,7 +143,7 @@ Design decisions worth knowing:
 ## Quality gates
 
 ```bash
-pnpm check        # version → typecheck → lint → unit tests → build → cargo test
+pnpm check        # version → typecheck → lint → unit tests → build → cargo test → audit
 pnpm test:e2e     # Playwright, real browser, critical paths
 pnpm test:e2e:apk # Playwright against the real APK assets, Pixel 5 viewport
 ```
@@ -152,7 +152,9 @@ pnpm test:e2e:apk # Playwright against the real APK assets, Pixel 5 viewport
 import/export round-trips, CSV export, both data-layer drivers, store-to-database
 persistence, dialog focus management and the practice component. It also runs
 `cargo test` for the Rust data layer (skipped with an explicit notice if cargo is
-absent).
+absent) and `scripts/audit-deps.mjs`, which fails on high/critical vulnerabilities in
+runtime dependencies. Build-only toolchain advisories are reported separately, since
+they never reach the shipped artifact.
 
 `pnpm test:e2e` drives a real Chromium against a dev server and proves the paths unit
 tests cannot: imported banks survive a reload from IndexedDB, wrong answers reach the

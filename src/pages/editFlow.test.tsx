@@ -88,4 +88,26 @@ describe('题库编辑（经 store 落库）', () => {
     // ID 不因改名而变化
     expect(useAppStore.getState().banks[0].id).toBe('edit-2')
   })
+
+  it('落库失败时 addBank 会 reject，调用方才能如实报错', async () => {
+    // 编辑器与备份恢复依赖这个语义：失败必须能被 await 感知。
+    // 改成 fire-and-forget 时这条会失败（Promise 恒 resolve）。
+    const failing = createMemoryRepository()
+    attachRepositoryForTest({
+      ...failing,
+      async upsertBank() {
+        throw new Error('磁盘已满')
+      },
+    })
+    await useAppStore.getState().hydrate()
+
+    await expect(useAppStore.getState().addBank(bank('fail-1'))).rejects.toThrow('磁盘已满')
+    // 错误同时写进 persistenceError，设置页能显示
+    expect(useAppStore.getState().persistenceError).toContain('磁盘已满')
+  })
+
+  it('数据层未就绪时写操作 reject，而不是静默丢掉', async () => {
+    attachRepositoryForTest(null)
+    await expect(useAppStore.getState().addBank(bank('no-repo'))).rejects.toThrow('数据层尚未就绪')
+  })
 })

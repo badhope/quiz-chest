@@ -55,7 +55,15 @@ interface AppState {
   addHistory: (entry: HistoryEntry) => void
   clearHistory: () => void
   setLastCollection: (collectionId: string) => void
-  addBank: (bank: ImportedBank) => void
+  /**
+   * 返回 Promise 的操作是「用户会看到保存结果」的那几个。
+   * 界面必须 await 后再提示成功，落库失败要能报出来。
+   */
+  /**
+   * 这两个操作会 reject：用户明确点了「保存/恢复」，失败必须报出来。
+   * 其余写操作是即发即忘的，只把错误写进 persistenceError。
+   */
+  addBank: (bank: ImportedBank) => Promise<boolean>
   removeBank: (bankId: string) => void
   addPaper: (paper: PaperRecord) => void
   removePaper: (paperId: string) => void
@@ -68,22 +76,47 @@ interface AppState {
     daily: Record<string, DailyStat>
     banks: ImportedBank[]
     papers: PaperRecord[]
-  }) => void
+  }) => Promise<boolean>
 }
 
 let repository: Repository | null = null
 
 /**
- * 写操作统一汇入此处：先更新内存状态让界面立刻响应，
- * 再异步落库。落库失败不静默——把错误写进 `persistenceError`
- * 供界面提示，否则用户会误以为数据已保存。
+ * 写操作统一汇入此处：先更新内存状态让界面立刻响应，再异步落库。
+ *
+ * 返回 Promise，但**默认不 reject**：绝大多数调用点（改主题、收藏、记录错题）
+ * 是即发即忘的，让它们产生未处理 rejection 会在浏览器里刷出 40 条
+ * "Uncaught (in promise)"，既污染控制台也可能触发全局错误上报。
+ *
+ * 需要「保存失败必须让用户知道」的调用方（编辑器、备份恢复）传
+ * `{ rethrow: true }`，拿到 reject 后自己提示；错误同时写进
+ * `persistenceError`，设置页始终可见。
  */
-function persist(task: (repo: Repository) => Promise<void>): void {
-  if (!repository) return
-  void task(repository).catch((error: unknown) => {
+type PersistOptions = { rethrow?: boolean }
+
+function persist(
+  task: (repo: Repository) => Promise<void>,
+  options: PersistOptions = {},
+): Promise<boolean> {
+  const fail = (error: unknown): boolean => {
     const message = error instanceof Error ? error.message : String(error)
     useAppStore.setState({ persistenceError: message })
-  })
+    return false
+  }
+
+  if (!repository) {
+    const error = new Error('数据层尚未就绪，改动未保存')
+    const ok = fail(error)
+    return options.rethrow ? Promise.reject(error) : Promise.resolve(ok)
+  }
+
+  return task(repository)
+    .then(() => true)
+    .catch((error: unknown) => {
+      const ok = fail(error)
+      if (options.rethrow) throw error
+      return ok
+    })
 }
 
 export const useAppStore = create<AppState>()((set, get) => ({
@@ -221,7 +254,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
       banks: [...state.banks.filter((item) => item.id !== bank.id), bank],
       banksVersion: state.banksVersion + 1,
     }))
-    persist((repo) => repo.upsertBank(bank))
+    return persist((repo) => repo.upsertBank(bank), { rethrow: true })
   },
 
   removeBank: (bankId) => {
@@ -289,7 +322,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
       banks: data.banks,
       papers: data.papers,
     }
-    persist((repo) => repo.replaceAll(next))
+    return persist((repo) => repo.replaceAll(next), { rethrow: true })
   },
 }))
 
